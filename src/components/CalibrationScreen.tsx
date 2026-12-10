@@ -41,19 +41,21 @@ export function CalibrationScreen({
   const recognizerRef = useRef(new GestureRecognizer());
   const rafRef = useRef<number | null>(null);
 
+  interface CalibHudState {
+    handDetected: boolean;
+    handedness: 'Left' | 'Right' | null;
+    gesture: 'idle' | 'pinching';
+    pinchStrengthPercent: number;
+  }
+
   const [phase, setPhase] = useState<CalibPhase>('idle');
   const [errorCode, setErrorCode] = useState<CameraErrorCode | null>(null);
   const [pinchVerified, setPinchVerified] = useState(false);
-  const [snapshot, setSnapshot] = useState<TrackingSnapshot>({
+  const [hudState, setHudState] = useState<CalibHudState>({
     handDetected: false,
     handedness: null,
-    landmarks: [],
-    cursor: { x: 0.5, y: 0.5 },
-    pinchRatio: 1,
     gesture: 'idle',
-    wristAngleDeg: 0,
-    stabilityScore: 0,
-    movementRange: 0,
+    pinchStrengthPercent: 0,
   });
 
   const stopLoop = useCallback(() => {
@@ -128,9 +130,27 @@ export function CalibrationScreen({
             frame.landmarks,
             frame.handedness
           );
-          setSnapshot(next);
+          const nextPinchPct = next.handDetected
+            ? Math.round(Math.max(0, Math.min(100, ((0.9 - next.pinchRatio) / 0.6) * 100)))
+            : 0;
+          setHudState((prev) => {
+            if (
+              prev.handDetected === next.handDetected &&
+              prev.handedness === next.handedness &&
+              prev.gesture === next.gesture &&
+              prev.pinchStrengthPercent === nextPinchPct
+            ) {
+              return prev;
+            }
+            return {
+              handDetected: next.handDetected,
+              handedness: next.handedness,
+              gesture: next.gesture,
+              pinchStrengthPercent: nextPinchPct,
+            };
+          });
           if (next.handDetected && next.gesture === 'pinching') {
-            setPinchVerified(true);
+            setPinchVerified((prev) => (prev ? prev : true));
           }
           drawLandmarks(next);
         }
@@ -202,9 +222,7 @@ export function CalibrationScreen({
     };
   }, [initCameraAndModel, stopLoop]);
 
-  const pinchStrengthPercent = Math.round(
-    Math.max(0, Math.min(100, ((0.9 - snapshot.pinchRatio) / 0.6) * 100))
-  );
+  const pinchStrengthPercent = hudState.pinchStrengthPercent;
 
   const statusText = (() => {
     if (phase === 'idle') return t.calibration.statusIdle;
@@ -215,7 +233,7 @@ export function CalibrationScreen({
       if (errorCode === 'not_found') return t.calibration.statusErrorNoDevice;
       return t.calibration.statusErrorGeneric;
     }
-    return snapshot.handDetected
+    return hudState.handDetected
       ? t.calibration.statusHandDetected
       : t.calibration.statusReadyNoHand;
   })();
@@ -304,7 +322,7 @@ export function CalibrationScreen({
             {/* Detection Status Bar (non-hue-only: icon + text + tabular count) */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#D4AF37]/15 bg-[#1B1712] px-5 py-3.5 text-sm">
               <div className="flex items-center gap-2.5">
-                {snapshot.handDetected ? (
+                {hudState.handDetected ? (
                   <CheckCircle2
                     className="h-4 w-4 shrink-0 text-[#149A9A]"
                     aria-hidden="true"
@@ -317,7 +335,7 @@ export function CalibrationScreen({
                 )}
                 <span
                   className={
-                    snapshot.handDetected ? 'font-semibold text-[#EDE3CE]' : 'text-[#A89B82]'
+                    hudState.handDetected ? 'font-semibold text-[#EDE3CE]' : 'text-[#A89B82]'
                   }
                 >
                   {statusText}
@@ -328,16 +346,16 @@ export function CalibrationScreen({
                 <span>
                   {t.calibration.landmarksCount}:{' '}
                   <strong className="font-mono text-[#E8C96A]">
-                    {snapshot.handDetected ? '21/21' : '0/21'}
+                    {hudState.handDetected ? '21/21' : '0/21'}
                   </strong>
                 </span>
-                {snapshot.handedness && (
+                {hudState.handedness && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>
                       {t.calibration.handednessLabel}:{' '}
                       <strong className="text-[#EDE3CE]">
-                        {snapshot.handedness}
+                        {hudState.handedness}
                       </strong>
                     </span>
                   </>
@@ -363,16 +381,16 @@ export function CalibrationScreen({
               <div className="flex items-center justify-between text-xs text-[#A89B82]">
                 <span>{t.calibration.pinchMeterLabel}</span>
                 <span className="font-mono tabular-nums text-[#E8C96A]">
-                  {snapshot.handDetected ? `${pinchStrengthPercent}%` : '0%'}
+                  {hudState.handDetected ? `${pinchStrengthPercent}%` : '0%'}
                 </span>
               </div>
               <div className="h-3 w-full overflow-hidden rounded-full bg-[#262018]">
                 <div
                   className="h-full transition-all duration-100"
                   style={{
-                    width: `${snapshot.handDetected ? pinchStrengthPercent : 0}%`,
+                    width: `${hudState.handDetected ? pinchStrengthPercent : 0}%`,
                     backgroundColor:
-                      snapshot.gesture === 'pinching' ? '#149A9A' : '#D4AF37',
+                      hudState.gesture === 'pinching' ? '#149A9A' : '#D4AF37',
                   }}
                 />
               </div>

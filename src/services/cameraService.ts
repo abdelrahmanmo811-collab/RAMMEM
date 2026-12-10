@@ -7,12 +7,17 @@ export interface CameraInitResult {
 
 class CameraService {
   private activeStream: MediaStream | null = null;
+  private intentionallyStoppedStreams = new WeakSet<MediaStream>();
 
   public isSupported(): boolean {
     return (
       typeof navigator !== 'undefined' &&
       Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
     );
+  }
+
+  public isStreamStoppedIntentionally(stream: MediaStream): boolean {
+    return this.intentionallyStoppedStreams.has(stream);
   }
 
   public async requestCamera(): Promise<CameraInitResult> {
@@ -84,14 +89,16 @@ class CameraService {
 
   public stopCamera(): void {
     if (this.activeStream) {
-      this.activeStream.getTracks().forEach((track) => {
+      const stream = this.activeStream;
+      this.intentionallyStoppedStreams.add(stream);
+      this.activeStream = null;
+      stream.getTracks().forEach((track) => {
         try {
           track.stop();
         } catch {
           // Ignore track stop errors
         }
       });
-      this.activeStream = null;
     }
   }
 }

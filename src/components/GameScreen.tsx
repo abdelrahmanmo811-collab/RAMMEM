@@ -151,10 +151,35 @@ export function GameScreen({
   const [activePieceLabel, setActivePieceLabel] = useState<PieceId | null>(null);
   const [cameraBanner, setCameraBanner] = useState(false);
 
+  const isMountedRef = useRef(true);
+  const toastTimerRef = useRef<number | null>(null);
+  const victoryTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+        victoryTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const showToast = useCallback(
     (text: string, tone: 'success' | 'error' | 'info') => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       setFeedbackToast({ text, tone });
-      window.setTimeout(() => {
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        if (!isMountedRef.current) return;
         setFeedbackToast((curr) => (curr?.text === text ? null : curr));
       }, 2800);
     },
@@ -235,6 +260,10 @@ export function GameScreen({
 
   const resetGameSession = useCallback(() => {
     victoryTriggeredRef.current = false;
+    if (victoryTimerRef.current !== null) {
+      window.clearTimeout(victoryTimerRef.current);
+      victoryTimerRef.current = null;
+    }
     sessionIdRef.current = `sess_${Date.now()}`;
     sessionStartRef.current = Date.now();
     aiEngineRef.current.reset('balanced');
@@ -288,7 +317,7 @@ export function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Attach live webcam & MediaPipe when in camera mode
+  // Attach live webcam & MediaPipe when in camera mode, and recover on unexpected disconnects
   useEffect(() => {
     // Never mix mouse and camera samples inside a drag: cancel any in-flight drag on mode change
     if (dragRef.current) {
@@ -310,6 +339,86 @@ export function GameScreen({
     }
 
     let cancelled = false;
+    let fallbackTriggered = false;
+    let attachedStream: MediaStream | null = null;
+    let trackCleanupFns: Array<() => void> = [];
+    let pollIntervalId: number | null = null;
+
+    const cleanupStreamMonitors = () => {
+      if (pollIntervalId !== null) {
+        window.clearInterval(pollIntervalId);
+        pollIntervalId = null;
+      }
+      trackCleanupFns.forEach((fn) => fn());
+      trackCleanupFns = [];
+    };
+
+    const handleUnexpectedDisconnect = () => {
+      if (
+        cancelled ||
+        fallbackTriggered ||
+        !isMountedRef.current ||
+        controlModeRef.current !== 'camera'
+      ) {
+        return;
+      }
+      if (attachedStream && cameraService.isStreamStoppedIntentionally(attachedStream)) {
+        return;
+      }
+      fallbackTriggered = true;
+
+      // Safely cancel any active camera drag and restore piece to pickup state
+      const activeDrag = dragRef.current;
+      if (activeDrag) {
+        const orphaned = piecesRef.current.find((p) => p.id === activeDrag.pieceId);
+        if (orphaned && !orphaned.placed) {
+          orphaned.x = activeDrag.startX;
+          orphaned.y = activeDrag.startY;
+          orphaned.rotationDeg = activeDrag.initialPieceRotation;
+        }
+        dragRef.current = null;
+      }
+      setActivePieceLabel(null);
+      lastGestureRef.current = 'idle';
+      setHandDetected(false);
+      setIsPinching(false);
+
+      cleanupStreamMonitors();
+      cameraService.stopCamera();
+      setCameraBanner(true);
+      onChangeControlMode('mouse');
+    };
+
+    const attachDisconnectMonitors = (stream: MediaStream) => {
+      cleanupStreamMonitors();
+      attachedStream = stream;
+
+      const tracks = stream.getTracks();
+      if (tracks.length === 0 || tracks.every((tr) => tr.readyState !== 'live')) {
+        handleUnexpectedDisconnect();
+        return;
+      }
+
+      for (const track of tracks) {
+        const onEnded = () => handleUnexpectedDisconnect();
+        track.addEventListener('ended', onEnded);
+        trackCleanupFns.push(() => track.removeEventListener('ended', onEnded));
+      }
+
+      const onInactive = () => handleUnexpectedDisconnect();
+      stream.addEventListener('inactive', onInactive);
+      trackCleanupFns.push(() => stream.removeEventListener('inactive', onInactive));
+
+      pollIntervalId = window.setInterval(() => {
+        if (
+          attachedStream &&
+          attachedStream.getTracks().every((tr) => tr.readyState !== 'live')
+        ) {
+          handleUnexpectedDisconnect();
+        }
+      }, 600);
+    };
+
     const setupCam = async () => {
       let stream = cameraService.getActiveStream();
       if (!stream || stream.getTracks().every((tr) => tr.readyState !== 'live')) {
@@ -327,13 +436,20 @@ export function GameScreen({
         return;
       }
 
+      attachDisconnectMonitors(stream);
+      if (fallbackTriggered || cancelled) return;
+
       if (miniVideoRef.current) {
         try {
           handTrackingService.resetVideoClock();
           await cameraService.attachToVideo(miniVideoRef.current, stream);
           await handTrackingService.initialize();
+          if (!cancelled && !fallbackTriggered && isMountedRef.current) {
+            setCameraBanner(false);
+          }
         } catch {
-          if (!cancelled) {
+          if (!cancelled && !fallbackTriggered && isMountedRef.current) {
+            cleanupStreamMonitors();
             setCameraBanner(true);
             onChangeControlMode('mouse');
           }
@@ -344,6 +460,7 @@ export function GameScreen({
     void setupCam();
     return () => {
       cancelled = true;
+      cleanupStreamMonitors();
     };
   }, [controlMode, onChangeControlMode]);
 
@@ -621,7 +738,9 @@ export function GameScreen({
         );
         audioService.playVictory();
         voiceService.speak(t.speech.victory, language);
-        window.setTimeout(() => {
+        victoryTimerRef.current = window.setTimeout(() => {
+          victoryTimerRef.current = null;
+          if (!isMountedRef.current) return;
           onCompleteVictory(snapshotRecord);
         }, 1250);
       }
@@ -1067,6 +1186,10 @@ export function GameScreen({
   };
 
   const handleFinishNow = () => {
+    if (victoryTimerRef.current !== null) {
+      window.clearTimeout(victoryTimerRef.current);
+      victoryTimerRef.current = null;
+    }
     const record = buildSessionSnapshot();
     if (record.totalAttempts > 0) {
       saveSessionRecord(record);

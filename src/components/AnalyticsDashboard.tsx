@@ -15,6 +15,7 @@ import {
 import { Play, Trash2 } from 'lucide-react';
 import { DIFFICULTY_LABELS, PIECE_LABELS, TRANSLATIONS } from '../i18n/translations';
 import type { AttemptRecord, DifficultyLevel, Language, SessionRecord } from '../types/game';
+import { MovementReplayPanel } from './MovementReplayPanel';
 
 Chart.register(
   LineController,
@@ -120,21 +121,27 @@ export function AnalyticsDashboard({
     const avgPct = (
       arr: AttemptRecord[],
       getter: (a: AttemptRecord) => number | null | undefined
-    ): number => avgPercentNullable(arr.map(getter)) ?? 0;
+    ): number | null => avgPercentNullable(arr.map(getter));
+
+    const earlyMetrics: Array<number | null> = [
+      avgPct(early, (a) => a.accuracy),
+      avgPct(early, (a) => a.stability),
+      avgPct(early, (a) => a.movementControl),
+      avgPct(early, (a) => a.compositeScore),
+    ];
+    const laterMetrics: Array<number | null> = [
+      avgPct(later, (a) => a.accuracy),
+      avgPct(later, (a) => a.stability),
+      avgPct(later, (a) => a.movementControl),
+      avgPct(later, (a) => a.compositeScore),
+    ];
+
+    const hasValidMetric = [...earlyMetrics, ...laterMetrics].some((v) => v !== null);
+    if (!hasValidMetric) return null;
 
     return {
-      early: [
-        avgPct(early, (a) => a.accuracy),
-        avgPct(early, (a) => a.stability),
-        avgPct(early, (a) => a.movementControl),
-        avgPct(early, (a) => a.compositeScore),
-      ],
-      later: [
-        avgPct(later, (a) => a.accuracy),
-        avgPct(later, (a) => a.stability),
-        avgPct(later, (a) => a.movementControl),
-        avgPct(later, (a) => a.compositeScore),
-      ],
+      early: earlyMetrics,
+      later: laterMetrics,
     };
   }, [selectedSession]);
 
@@ -321,11 +328,11 @@ export function AnalyticsDashboard({
           {
             label: t.dashboard.motionProfileTitle,
             data: [
-              motionSummary.targetAccuracyPct ?? 0,
-              motionSummary.smoothnessPct ?? 0,
-              motionSummary.holdingStabilityPct ?? 0,
-              motionSummary.pathEfficiencyPct ?? 0,
-              motionSummary.motionScorePct ?? 0,
+              motionSummary.targetAccuracyPct,
+              motionSummary.smoothnessPct,
+              motionSummary.holdingStabilityPct,
+              motionSummary.pathEfficiencyPct,
+              motionSummary.motionScorePct,
             ],
             backgroundColor: [
               'rgba(232, 201, 106, 0.82)',
@@ -655,6 +662,13 @@ export function AnalyticsDashboard({
           </div>
         </div>
       </div>
+
+      {/* Phase 2: Movement Replay & Visual Trajectory Analysis */}
+      <MovementReplayPanel
+        key={selectedSession.id}
+        language={language}
+        session={selectedSession}
+      />
 
       {/* Adaptive AI Adjustment Log */}
       <div className="mt-6 rounded-2xl border border-[#D4AF37]/20 bg-[#12100D] p-6">

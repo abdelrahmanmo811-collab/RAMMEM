@@ -150,6 +150,62 @@ export const TRANSLATIONS: Record<
       motionProfileTitle: string;
       formulaCaption: string;
     };
+    replay: {
+      sectionTitle: string;
+      sectionSubtitle: string;
+      filterAllPieces: string;
+      filterPieceLabel: string;
+      attemptListTitle: string;
+      attemptPrefix: string;
+      noAttemptsInFilter: string;
+      sourceCamera: string;
+      sourceMouse: string;
+      sourceUnknown: string;
+      resultSuccess: string;
+      resultMiss: string;
+      playBtn: string;
+      pauseBtn: string;
+      restartBtn: string;
+      scrubberLabel: string;
+      speedLabel: string;
+      elapsedLabel: string;
+      legendPickup: string;
+      legendTarget: string;
+      legendRelease: string;
+      legendTraveled: string;
+      legendRemaining: string;
+      briefSampleNotice: string;
+      unavailableTitle: string;
+      reasonMissingRecording: string;
+      reasonEmptyTrajectory: string;
+      reasonInsufficientSamples: string;
+      reasonInvalidCoordinates: string;
+      reasonZeroDuration: string;
+      rotationTitle: string;
+      rotationInitial: string;
+      rotationFinal: string;
+      rotationTarget: string;
+      rotationError: string;
+      rotationAdjustments: string;
+      rotationUnavailable: string;
+      metricsTitle: string;
+      metricPathLength: string;
+      metricDirectDistance: string;
+      comparisonTitle: string;
+      comparisonSubtitle: string;
+      comparisonModeOverlay: string;
+      comparisonModeSideBySide: string;
+      comparisonFirstLabel: string;
+      comparisonLastLabel: string;
+      comparisonSelectPrompt: string;
+      comparisonNoAttempts: string;
+      comparisonSingleAttempt: string;
+      comparisonInsufficientValid: string;
+      comparisonMetricLabel: string;
+      comparisonDeltaLabel: string;
+      comparisonDurationLabel: string;
+      comparisonResultLabel: string;
+    };
     howTo: {
       title: string;
       step1Title: string;
@@ -331,6 +387,75 @@ export const TRANSLATIONS: Record<
       motionProfileTitle: 'توزيع مقاييس الذكاء الحركي',
       formulaCaption:
         'المعادلة: 0.30 دقة الهدف + 0.25 ثبات الإمساك + 0.25 التحكم في الحركة + 0.20 كفاءة الزمن',
+    },
+    replay: {
+      sectionTitle: 'إعادة تشغيل الحركة والتحليل البصري للمسار',
+      sectionSubtitle:
+        'استعراض المسار الحقيقي لحركة اليد أو الفأرة وزاوية القطعة عبر الزمن من البيانات المسجّلة فعلياً.',
+      filterAllPieces: 'كل القطع',
+      filterPieceLabel: 'تصفية حسب القطعة',
+      attemptListTitle: 'سجل المحاولات القابلة للاستعراض',
+      attemptPrefix: 'محاولة',
+      noAttemptsInFilter: 'لا توجد محاولات مسجّلة لهذه القطعة في هذه الجلسة.',
+      sourceCamera: 'تتبع اليد',
+      sourceMouse: 'الفأرة',
+      sourceUnknown: 'غير محدد',
+      resultSuccess: 'تثبيت صحيح',
+      resultMiss: 'محاولة غير مكتملة',
+      playBtn: 'تشغيل',
+      pauseBtn: 'إيقاف مؤقت',
+      restartBtn: 'إعادة من البداية',
+      scrubberLabel: 'شريط التمرير الزمني لإعادة الحركة',
+      speedLabel: 'سرعة التشغيل',
+      elapsedLabel: 'الزمن المنقضي',
+      legendPickup: 'الالتقاط',
+      legendTarget: 'الهدف',
+      legendRelease: 'الإفلات',
+      legendTraveled: 'المسار المقطوع',
+      legendRemaining: 'المسار الكامل',
+      briefSampleNotice:
+        'ملاحظة: مسار قصير بنقاط محدودة — يُعرض المسار الفعلي المتاح بينما مقاييس السلاسة التفصيلية غير متاحة.',
+      unavailableTitle: 'إعادة الحركة غير متاحة لهذه المحاولة',
+      reasonMissingRecording:
+        'هذه المحاولة من جلسة سابقة لا تحتوي على سجل مسار حركة محفوظ.',
+      reasonEmptyTrajectory:
+        'لا توجد نقاط مسار مسجّلة لهذه المحاولة.',
+      reasonInsufficientSamples:
+        'تم تسجيل نقطة واحدة فقط؛ يلزم نقطتان على الأقل لرسم وإعادة تشغيل المسار.',
+      reasonInvalidCoordinates:
+        'تعذّر التحقق من إحداثيات المسار المسجّلة لهذه المحاولة.',
+      reasonZeroDuration:
+        'مدّة السحب المسجّلة تساوي صفراً؛ لا يوجد امتداد زمني للتشغيل المتحرّك.',
+      rotationTitle: 'تطور زاوية الدوران',
+      rotationInitial: 'البداية',
+      rotationFinal: 'النهاية',
+      rotationTarget: 'الهدف',
+      rotationError: 'الخطأ الزاوي',
+      rotationAdjustments: 'تعديلات التدوير',
+      rotationUnavailable:
+        'بيانات التدوير التفصيلية غير متوفرة لهذا السجل.',
+      metricsTitle: 'مؤشرات المحاولة المختارة',
+      metricPathLength: 'طول المسار الفعلي',
+      metricDirectDistance: 'المسافة المباشرة',
+      comparisonTitle: 'مقارنة المحاولة الأولى مقابل الأخيرة لنفس القطعة',
+      comparisonSubtitle:
+        'مقارنة موضوعية بين أول وآخر مسار صالح مسجّل للقطعة داخل هذه الجلسة.',
+      comparisonModeOverlay: 'عرض متراكب',
+      comparisonModeSideBySide: 'جنباً إلى جنب',
+      comparisonFirstLabel: 'المحاولة الأولى',
+      comparisonLastLabel: 'المحاولة الأخيرة',
+      comparisonSelectPrompt:
+        'اختر قطعة محددة من القائمة لعرض مقارنة المحاولة الأولى مقابل الأخيرة.',
+      comparisonNoAttempts:
+        'لا توجد محاولات لهذه القطعة في الجلسة المحددة.',
+      comparisonSingleAttempt:
+        'تتطلب المقارنة محاولتين صالحتين على الأقل لنفس القطعة؛ توجد محاولة واحدة فقط حتى الآن.',
+      comparisonInsufficientValid:
+        'لا توجد محاولتان ببيانات مسار كاملة صالحة للمقارنة لهذه القطعة.',
+      comparisonMetricLabel: 'المقياس',
+      comparisonDeltaLabel: 'الفارق',
+      comparisonDurationLabel: 'المدة الزمنية',
+      comparisonResultLabel: 'النتيجة',
     },
     howTo: {
       title: 'دليل الترميم والتحكم',
@@ -518,6 +643,75 @@ export const TRANSLATIONS: Record<
       motionProfileTitle: 'Motion Intelligence Breakdown',
       formulaCaption:
         'Formula: 0.30 Target Accuracy + 0.25 Holding Stability + 0.25 Movement Control + 0.20 Time Efficiency',
+    },
+    replay: {
+      sectionTitle: 'Movement Replay & Visual Trajectory Analysis',
+      sectionSubtitle:
+        'Inspect how each piece traveled across the workbench using recorded timestamped coordinates and rotation samples.',
+      filterAllPieces: 'All Pieces',
+      filterPieceLabel: 'Filter by Piece',
+      attemptListTitle: 'Recorded Attempt History',
+      attemptPrefix: 'Attempt',
+      noAttemptsInFilter: 'No recorded attempts match this piece filter in the selected session.',
+      sourceCamera: 'Camera Hand',
+      sourceMouse: 'Mouse',
+      sourceUnknown: 'Unspecified',
+      resultSuccess: 'Placed',
+      resultMiss: 'Missed',
+      playBtn: 'Play',
+      pauseBtn: 'Pause',
+      restartBtn: 'Restart',
+      scrubberLabel: 'Movement replay timeline scrubber',
+      speedLabel: 'Playback Speed',
+      elapsedLabel: 'Elapsed Time',
+      legendPickup: 'Pickup',
+      legendTarget: 'Target',
+      legendRelease: 'Release',
+      legendTraveled: 'Traveled Path',
+      legendRemaining: 'Full Path',
+      briefSampleNotice:
+        'Note: Brief drag with limited samples — recorded path points are displayed, while statistical motion scores remain unavailable.',
+      unavailableTitle: 'Movement Replay Unavailable for This Attempt',
+      reasonMissingRecording:
+        'This attempt is from an earlier record format that does not include a saved trajectory.',
+      reasonEmptyTrajectory:
+        'No trajectory samples were recorded for this attempt.',
+      reasonInsufficientSamples:
+        'Only one trajectory point was captured; at least two recorded points are needed to animate movement.',
+      reasonInvalidCoordinates:
+        'Recorded trajectory coordinates for this attempt could not be validated cleanly.',
+      reasonZeroDuration:
+        'Recorded drag elapsed time is 0 ms, so temporal playback cannot advance.',
+      rotationTitle: 'Rotation Alignment',
+      rotationInitial: 'Initial',
+      rotationFinal: 'Final',
+      rotationTarget: 'Target',
+      rotationError: 'Angular Error',
+      rotationAdjustments: 'Rotation Events',
+      rotationUnavailable:
+        'Detailed rotation metadata is unavailable for this recorded attempt.',
+      metricsTitle: 'Selected Attempt Metrics',
+      metricPathLength: 'Actual Path Length',
+      metricDirectDistance: 'Direct Distance',
+      comparisonTitle: 'First vs. Last Attempt Comparison',
+      comparisonSubtitle:
+        'Direct visual and numeric comparison between the first and last valid recorded attempts for this piece.',
+      comparisonModeOverlay: 'Overlay',
+      comparisonModeSideBySide: 'Side by Side',
+      comparisonFirstLabel: 'First Attempt',
+      comparisonLastLabel: 'Last Attempt',
+      comparisonSelectPrompt:
+        'Select a specific piece above to compare its first vs. last recorded attempt.',
+      comparisonNoAttempts:
+        'No attempts exist for this piece in the selected session.',
+      comparisonSingleAttempt:
+        'At least 2 valid attempts for this piece are required for comparison; only 1 attempt exists.',
+      comparisonInsufficientValid:
+        'Fewer than 2 attempts for this piece have valid recorded trajectories for comparison.',
+      comparisonMetricLabel: 'Metric',
+      comparisonDeltaLabel: 'Delta',
+      comparisonDurationLabel: 'Duration',
+      comparisonResultLabel: 'Outcome',
     },
     howTo: {
       title: 'Restoration & Gesture Guide',
