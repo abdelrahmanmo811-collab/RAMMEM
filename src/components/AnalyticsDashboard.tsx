@@ -13,8 +13,8 @@ import {
   Tooltip,
 } from 'chart.js';
 import { Play, Trash2 } from 'lucide-react';
-import { DIFFICULTY_LABELS, TRANSLATIONS } from '../i18n/translations';
-import type { DifficultyLevel, Language, SessionRecord } from '../types/game';
+import { DIFFICULTY_LABELS, PIECE_LABELS, TRANSLATIONS } from '../i18n/translations';
+import type { AttemptRecord, DifficultyLevel, Language, SessionRecord } from '../types/game';
 
 Chart.register(
   LineController,
@@ -44,6 +44,14 @@ const DIFFICULTY_SCORE_MAP: Record<DifficultyLevel, number> = {
   master: 100,
 };
 
+function avgPercentNullable(values: Array<number | null | undefined>): number | null {
+  const valid = values.filter(
+    (v): v is number => v !== null && v !== undefined && Number.isFinite(v)
+  );
+  if (valid.length === 0) return null;
+  return Math.round((valid.reduce((s, v) => s + v, 0) / valid.length) * 100);
+}
+
 export function AnalyticsDashboard({
   language,
   sessions,
@@ -56,15 +64,52 @@ export function AnalyticsDashboard({
 
   const lineCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const barCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const motionBarCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lineChartRef = useRef<Chart | null>(null);
   const barChartRef = useRef<Chart | null>(null);
+  const motionBarChartRef = useRef<Chart | null>(null);
 
   const selectedSession = useMemo(() => {
     if (sessions.length === 0) return null;
     return sessions.find((s) => s.id === selectedId) ?? sessions[0];
   }, [selectedId, sessions]);
 
-  // Real early-vs-late comparison split
+  const motionSummary = useMemo(() => {
+    if (!selectedSession) return null;
+    const attempts = selectedSession.attempts;
+    const targetAccuracyPct = avgPercentNullable(attempts.map((a) => a.accuracy));
+    const smoothnessPct = avgPercentNullable(attempts.map((a) => a.movementSmoothness));
+    const holdingStabilityPct = avgPercentNullable(attempts.map((a) => a.stability));
+    const pathEfficiencyPct = avgPercentNullable(attempts.map((a) => a.pathEfficiency));
+    const motionScorePct = avgPercentNullable(attempts.map((a) => a.compositeScore));
+    const validMotionAttempts = attempts.filter(
+      (a) => a.compositeScore !== null && a.hasSufficientData !== false
+    ).length;
+
+    const counters = selectedSession.eventCounters;
+    const failedPlacements = Math.max(
+      0,
+      selectedSession.totalAttempts - selectedSession.successfulAttempts
+    );
+    const totalRotations =
+      counters?.rotationAttempts ??
+      attempts.reduce((s, a) => s + (a.rotationAttempts ?? 0), 0);
+
+    return {
+      targetAccuracyPct,
+      smoothnessPct,
+      holdingStabilityPct,
+      pathEfficiencyPct,
+      motionScorePct,
+      validMotionAttempts,
+      failedPlacements,
+      successfulGrabs: counters?.successfulGrabs ?? null,
+      failedGrabs: counters?.failedGrabs ?? null,
+      totalRotations,
+    };
+  }, [selectedSession]);
+
+  // Real early-vs-late comparison split using valid recorded samples only
   const comparisonData = useMemo(() => {
     if (!selectedSession || selectedSession.attempts.length < 2) return null;
     const list = selectedSession.attempts;
@@ -72,21 +117,23 @@ export function AnalyticsDashboard({
     const early = list.slice(0, mid);
     const later = list.slice(mid);
 
-    const avg = (arr: typeof list, key: 'accuracy' | 'stability' | 'movementControl' | 'compositeScore') =>
-      Math.round((arr.reduce((s, a) => s + a[key], 0) / arr.length) * 100);
+    const avgPct = (
+      arr: AttemptRecord[],
+      getter: (a: AttemptRecord) => number | null | undefined
+    ): number => avgPercentNullable(arr.map(getter)) ?? 0;
 
     return {
       early: [
-        avg(early, 'accuracy'),
-        avg(early, 'stability'),
-        avg(early, 'movementControl'),
-        avg(early, 'compositeScore'),
+        avgPct(early, (a) => a.accuracy),
+        avgPct(early, (a) => a.stability),
+        avgPct(early, (a) => a.movementControl),
+        avgPct(early, (a) => a.compositeScore),
       ],
       later: [
-        avg(later, 'accuracy'),
-        avg(later, 'stability'),
-        avg(later, 'movementControl'),
-        avg(later, 'compositeScore'),
+        avgPct(later, (a) => a.accuracy),
+        avgPct(later, (a) => a.stability),
+        avgPct(later, (a) => a.movementControl),
+        avgPct(later, (a) => a.compositeScore),
       ],
     };
   }, [selectedSession]);
@@ -105,7 +152,7 @@ export function AnalyticsDashboard({
 
     const labels = selectedSession.attempts.map((_, idx) => `#${idx + 1}`);
     const compositeSeries = selectedSession.attempts.map((a) =>
-      Math.round(a.compositeScore * 100)
+      a.compositeScore !== null ? Math.round(a.compositeScore * 100) : null
     );
     const accuracySeries = selectedSession.attempts.map((a) =>
       Math.round(a.accuracy * 100)
@@ -126,6 +173,7 @@ export function AnalyticsDashboard({
             backgroundColor: 'rgba(232, 201, 106, 0.14)',
             tension: 0.3,
             fill: true,
+            spanGaps: true,
             pointRadius: 4,
           },
           {
@@ -173,7 +221,12 @@ export function AnalyticsDashboard({
       lineChartRef.current?.destroy();
       lineChartRef.current = null;
     };
-  }, [selectedSession, t.dashboard.metricAccuracy, t.dashboard.metricComposite, t.game.difficultyLabel]);
+  }, [
+    selectedSession,
+    t.dashboard.metricAccuracy,
+    t.dashboard.metricComposite,
+    t.game.difficultyLabel,
+  ]);
 
   // Build Chart.js Bar Chart (Early vs Later Attempts)
   useEffect(() => {
@@ -242,7 +295,79 @@ export function AnalyticsDashboard({
     };
   }, [comparisonData, t.dashboard]);
 
-  if (sessions.length === 0 || !selectedSession) {
+  // Build Chart.js Motion Intelligence Breakdown Chart
+  useEffect(() => {
+    if (motionBarChartRef.current) {
+      motionBarChartRef.current.destroy();
+      motionBarChartRef.current = null;
+    }
+
+    const canvas = motionBarCanvasRef.current;
+    if (!canvas || !motionSummary || motionSummary.validMotionAttempts === 0) {
+      return;
+    }
+
+    motionBarChartRef.current = new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: [
+          t.dashboard.targetAccuracyLabel,
+          t.dashboard.smoothnessLabel,
+          t.dashboard.holdingStabilityLabel,
+          t.dashboard.pathEfficiencyLabel,
+          t.dashboard.motionScoreLabel,
+        ],
+        datasets: [
+          {
+            label: t.dashboard.motionProfileTitle,
+            data: [
+              motionSummary.targetAccuracyPct ?? 0,
+              motionSummary.smoothnessPct ?? 0,
+              motionSummary.holdingStabilityPct ?? 0,
+              motionSummary.pathEfficiencyPct ?? 0,
+              motionSummary.motionScorePct ?? 0,
+            ],
+            backgroundColor: [
+              'rgba(232, 201, 106, 0.82)',
+              'rgba(20, 154, 154, 0.82)',
+              'rgba(74, 227, 227, 0.72)',
+              'rgba(184, 125, 59, 0.82)',
+              'rgba(246, 226, 165, 0.92)',
+            ],
+            borderColor: '#D4AF37',
+            borderWidth: 1,
+            borderRadius: 6,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            min: 0,
+            max: 100,
+            grid: { color: 'rgba(212, 175, 55, 0.08)' },
+            ticks: { color: '#A89B82' },
+          },
+          x: {
+            grid: { display: false },
+            ticks: { color: '#EDE3CE' },
+          },
+        },
+        plugins: {
+          legend: { display: false },
+        },
+      },
+    });
+
+    return () => {
+      motionBarChartRef.current?.destroy();
+      motionBarChartRef.current = null;
+    };
+  }, [motionSummary, t.dashboard]);
+
+  if (sessions.length === 0 || !selectedSession || !motionSummary) {
     return (
       <section className="mx-auto flex min-h-[calc(100vh-80px)] max-w-4xl items-center px-6 py-12">
         <div className="w-full rounded-2xl border border-[#D4AF37]/25 bg-[#12100D] p-10 text-center">
@@ -275,6 +400,8 @@ export function AnalyticsDashboard({
     );
   }
 
+  const fmtPct = (v: number | null) => (v !== null ? `${v}%` : '—');
+
   return (
     <section className="mx-auto max-w-7xl px-6 py-8">
       {/* Header + Session Selector */}
@@ -296,7 +423,9 @@ export function AnalyticsDashboard({
             >
               {sessions.map((s, idx) => (
                 <option key={s.id} value={s.id}>
-                  {idx === 0 ? `${t.dashboard.latestSession} · ` : `${t.dashboard.sessionLabel} #${sessions.length - idx} · `}
+                  {idx === 0
+                    ? `${t.dashboard.latestSession} · `
+                    : `${t.dashboard.sessionLabel} #${sessions.length - idx} · `}
                   {new Date(s.startedAt).toLocaleString(
                     language === 'ar' ? 'ar-EG' : 'en-US',
                     { dateStyle: 'short', timeStyle: 'short' }
@@ -317,7 +446,7 @@ export function AnalyticsDashboard({
         </div>
       </div>
 
-      {/* 6 Real Session KPI Blocks */}
+      {/* 6 Core Session KPI Blocks */}
       <div className="mb-8 grid grid-cols-2 gap-4 rounded-2xl border border-[#D4AF37]/20 bg-[#12100D] p-6 sm:grid-cols-3 lg:grid-cols-6">
         <div>
           <div className="text-xs text-[#A89B82]">{t.dashboard.kpiCompleted}</div>
@@ -354,7 +483,140 @@ export function AnalyticsDashboard({
         <div>
           <div className="text-xs text-[#A89B82]">{t.dashboard.kpiStability}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#149A9A] tabular-nums">
-            {selectedSession.stabilityScorePercent}%
+            {motionSummary.holdingStabilityPct !== null
+              ? `${motionSummary.holdingStabilityPct}%`
+              : t.dashboard.insufficientData}
+          </div>
+        </div>
+      </div>
+
+      {/* Motion Intelligence Section */}
+      <div className="mb-8 rounded-2xl border border-[#149A9A]/30 bg-[#12100D] p-6">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#D4AF37]/15 pb-4">
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#E8C96A]">
+              {t.dashboard.motionSectionTitle}
+            </h2>
+            <p className="mt-1 text-sm text-[#A89B82]">
+              {t.dashboard.motionSectionSubtitle}
+            </p>
+          </div>
+          <p className="text-xs text-[#C7B99D]">{t.dashboard.formulaCaption}</p>
+        </div>
+
+        {/* Motion Metrics Grid */}
+        <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.motionScoreLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#E8C96A] tabular-nums">
+              {motionSummary.motionScorePct !== null
+                ? `${motionSummary.motionScorePct}%`
+                : '—'}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.targetAccuracyLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#EDE3CE] tabular-nums">
+              {fmtPct(motionSummary.targetAccuracyPct)}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.smoothnessLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#149A9A] tabular-nums">
+              {fmtPct(motionSummary.smoothnessPct)}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.holdingStabilityLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#149A9A] tabular-nums">
+              {fmtPct(motionSummary.holdingStabilityPct)}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.pathEfficiencyLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#EDE3CE] tabular-nums">
+              {fmtPct(motionSummary.pathEfficiencyPct)}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.failedAttemptsLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#F4B8A8] tabular-nums">
+              {motionSummary.failedPlacements}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.grabStatsLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#EDE3CE] tabular-nums">
+              {motionSummary.successfulGrabs !== null
+                ? `${motionSummary.successfulGrabs}/${motionSummary.failedGrabs ?? 0}`
+                : '—'}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#A89B82]">{t.dashboard.rotationEventsLabel}</div>
+            <div className="mt-1 font-mono text-xl font-bold text-[#EDE3CE] tabular-nums">
+              {motionSummary.totalRotations}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Motion Profile Chart */}
+          <div className="lg:col-span-6">
+            <h3 className="text-sm font-semibold text-[#EDE3CE]">
+              {t.dashboard.motionProfileTitle}
+            </h3>
+            <div className="mt-3 h-60 w-full">
+              {motionSummary.validMotionAttempts > 0 ? (
+                <canvas ref={motionBarCanvasRef} />
+              ) : (
+                <div className="flex h-full items-center justify-center rounded-xl border border-[#D4AF37]/15 bg-[#090807]/60 p-4 text-center text-sm text-[#A89B82]">
+                  {t.dashboard.insufficientData}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Per-Attempt Explainable Breakdown */}
+          <div className="lg:col-span-6">
+            <h3 className="text-sm font-semibold text-[#EDE3CE]">
+              {language === 'ar' ? 'تفسير المحاولات الأخيرة' : 'Recent Attempt Motion Log'}
+            </h3>
+            <div className="mt-3 max-h-60 overflow-y-auto divide-y divide-[#D4AF37]/10 rounded-xl border border-[#D4AF37]/15 bg-[#090807]/60 px-4">
+              {selectedSession.attempts.map((att, idx) => (
+                <div
+                  key={att.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                >
+                  <div>
+                    <span className="font-mono text-[#E8C96A]">#{idx + 1}</span>{' '}
+                    <span className="font-semibold text-[#EDE3CE]">
+                      {PIECE_LABELS[att.pieceId][language]}
+                    </span>
+                    <span className="text-[#A89B82]">
+                      {' · '}
+                      {att.hasSufficientData === false
+                        ? t.dashboard.insufficientData
+                        : language === 'ar'
+                          ? att.feedbackAr ?? ''
+                          : att.feedbackEn ?? ''}
+                    </span>
+                  </div>
+                  <div className="font-mono tabular-nums text-[#149A9A]">
+                    {att.compositeScore !== null
+                      ? `${Math.round(att.compositeScore * 100)}%`
+                      : t.dashboard.insufficientData}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>

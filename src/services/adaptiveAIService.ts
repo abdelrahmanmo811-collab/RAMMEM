@@ -2,9 +2,13 @@ import type {
   AdaptiveAdjustmentLog,
   AdaptiveParams,
   AttemptRecord,
+  ControlMode,
   DifficultyLevel,
+  MotionTrajectorySample,
   PieceId,
+  Point2D,
 } from '../types/game';
+import { analyzeAttemptMotion } from './motionIntelligenceService';
 
 const DIFFICULTY_PRESETS: Record<DifficultyLevel, AdaptiveParams> = {
   assisted: {
@@ -43,20 +47,23 @@ const DIFFICULTY_PRESETS: Record<DifficultyLevel, AdaptiveParams> = {
 
 const LEVEL_ORDER: DifficultyLevel[] = ['assisted', 'balanced', 'precision', 'master'];
 
-function clamp01(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
-
 export interface AttemptEvaluationInput {
+  sessionId: string;
   pieceId: PieceId;
+  trackingSource: ControlMode;
   success: boolean;
-  distanceErrorPx: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  pickupPx: Point2D;
+  releasePx: Point2D;
+  targetPx: Point2D;
+  initialRotationDeg: number;
+  finalRotationDeg: number;
+  targetRotationDeg: number;
   rotationErrorDeg: number;
+  rotationEvents: number;
   durationMs: number;
-  /** Path length divided by direct Euclidean travel distance (>= 1.0) */
-  pathEfficiencyRatio: number;
-  /** Average stability sample during drag [0, 1] */
-  stabilitySample: number;
+  samples: MotionTrajectorySample[];
 }
 
 export interface AdaptiveEvaluationResult {
@@ -93,48 +100,69 @@ export class AdaptiveAIEngine {
   }
 
   /**
-   * Evaluates a placement attempt using the exact weighted performance formula:
-   * Score = 0.30 * Accuracy + 0.25 * Stability + 0.25 * MovementControl + 0.20 * TimeEfficiency
+   * Evaluates an attempt through MotionIntelligenceService using the preserved weighted formula:
+   *   Score = 0.30 * TargetAccuracy + 0.25 * HoldingStability + 0.25 * MovementControl + 0.20 * TimeEfficiency
+   * Avoids duplicate scoring systems and handles insufficient tracking data safely.
    */
   public evaluateAttempt(input: AttemptEvaluationInput): AdaptiveEvaluationResult {
     const activeParams = DIFFICULTY_PRESETS[this.currentLevel];
+    const timestamp = Date.now();
+    const attemptId = `att_${timestamp}_${this.attempts.length + 1}`;
 
-    // 1. Accuracy [0, 1]
-    const posScore = clamp01(1 - input.distanceErrorPx / (activeParams.snapTolerancePx * 2.2));
-    const rotScore = clamp01(1 - input.rotationErrorDeg / 45);
-    const accuracy = clamp01(posScore * 0.78 + rotScore * 0.22);
+    // Compute prior holding stability baseline from valid recorded attempts in this session
+    const validStabilities = this.attempts
+      .map((a) => a.stability)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const priorHoldingStabilityAvg =
+      validStabilities.length >= 2
+        ? validStabilities.reduce((s, v) => s + v, 0) / validStabilities.length
+        : null;
 
-    // 2. Stability [0, 1]
-    const stability = clamp01(input.stabilitySample);
-
-    // 3. MovementControl [0, 1] — 1.0 when path matches straight direct line, drops as wandering grows
-    const excessRatio = Math.max(0, input.pathEfficiencyRatio - 1);
-    const movementControl = clamp01(1 - excessRatio * 0.42);
-
-    // 4. TimeEfficiency [0, 1] — par target ~5.5 seconds per fragment
-    const durationSec = Math.max(0.8, input.durationMs / 1000);
-    const timeEfficiency = clamp01(1 - Math.max(0, durationSec - 3.5) / 14);
-
-    const compositeScore = clamp01(
-      0.3 * accuracy +
-        0.25 * stability +
-        0.25 * movementControl +
-        0.2 * timeEfficiency
-    );
+    const motion = analyzeAttemptMotion({
+      sessionId: input.sessionId,
+      attemptId,
+      pieceId: input.pieceId,
+      timestamp,
+      trackingSource: input.trackingSource,
+      canvasWidth: input.canvasWidth,
+      canvasHeight: input.canvasHeight,
+      pickupPx: input.pickupPx,
+      releasePx: input.releasePx,
+      targetPx: input.targetPx,
+      snapTolerancePx: activeParams.snapTolerancePx,
+      initialRotationDeg: input.initialRotationDeg,
+      finalRotationDeg: input.finalRotationDeg,
+      targetRotationDeg: input.targetRotationDeg,
+      rotationErrorDeg: input.rotationErrorDeg,
+      rotationEvents: input.rotationEvents,
+      durationMs: input.durationMs,
+      success: input.success,
+      samples: input.samples,
+      priorHoldingStabilityAvg,
+    });
 
     const attempt: AttemptRecord = {
-      id: `att_${Date.now()}_${this.attempts.length + 1}`,
+      id: attemptId,
       pieceId: input.pieceId,
-      timestamp: Date.now(),
+      timestamp,
       success: input.success,
-      accuracy,
-      stability,
-      movementControl,
-      timeEfficiency,
-      compositeScore,
-      durationMs: Math.round(input.durationMs),
-      distanceErrorPx: Math.round(input.distanceErrorPx),
+      trackingSource: input.trackingSource,
+      hasSufficientData: motion.metrics.hasSufficientData,
+      accuracy: motion.metrics.targetAccuracy,
+      stability: motion.metrics.holdingStability,
+      movementSmoothness: motion.metrics.movementSmoothness,
+      pathEfficiency: motion.metrics.pathEfficiency,
+      movementControl: motion.metrics.movementControl,
+      timeEfficiency: motion.metrics.timeEfficiency,
+      compositeScore: motion.metrics.motionScore,
+      durationMs: Math.round(Math.max(0, input.durationMs)),
+      distanceErrorPx: motion.metrics.positionalErrorPx,
+      rotationErrorDeg: motion.metrics.rotationErrorDeg,
+      rotationAttempts: input.rotationEvents,
       difficultyLevel: this.currentLevel,
+      feedbackAr: motion.feedbackAr,
+      feedbackEn: motion.feedbackEn,
+      recording: motion.recording,
     };
 
     this.attempts.push(attempt);
@@ -157,33 +185,40 @@ export class AdaptiveAIEngine {
   }
 
   private maybeAdaptDifficulty(): AdaptiveAdjustmentLog | null {
-    const recent = this.attempts.slice(-3);
+    const validRecent = this.attempts
+      .filter((a) => a.compositeScore !== null)
+      .slice(-3);
     const rollingScore =
-      recent.reduce((sum, a) => sum + a.compositeScore, 0) / recent.length;
+      validRecent.length > 0
+        ? validRecent.reduce((sum, a) => sum + (a.compositeScore ?? 0), 0) /
+          validRecent.length
+        : null;
     const currentIdx = LEVEL_ORDER.indexOf(this.currentLevel);
 
     // Step down assistance if player is struggling
     if (
-      (this.consecutiveFailures >= 2 || (recent.length >= 2 && rollingScore < 0.48)) &&
+      (this.consecutiveFailures >= 2 ||
+        (validRecent.length >= 2 && rollingScore !== null && rollingScore < 0.48)) &&
       currentIdx > 0
     ) {
       const nextLevel = LEVEL_ORDER[currentIdx - 1];
       const latest = this.attempts[this.attempts.length - 1];
+      const scorePct = rollingScore !== null ? (rollingScore * 100).toFixed(0) : '—';
       const reasonAr =
         this.consecutiveFailures >= 2
           ? `تم رصد ${this.consecutiveFailures} محاولات غير مكتملة متتالية — تم توسيع نطاق الالتقاط وإظهار دليل أوضح.`
-          : `انخفض مؤشر الأداء إلى ${(rollingScore * 100).toFixed(0)}% — تم تخفيف الدقة المطلوبة وزيادة التوجيه البصري.`;
+          : `انخفض مؤشر الأداء الحركي إلى ${scorePct}% — تم تخفيف الدقة المطلوبة وزيادة التوجيه البصري.`;
       const reasonEn =
         this.consecutiveFailures >= 2
           ? `${this.consecutiveFailures} consecutive missed drops detected — widened snap tolerance and increased visual guides.`
-          : `Rolling score eased to ${(rollingScore * 100).toFixed(0)}% — increased snap tolerance and visual guidance.`;
+          : `Rolling motion score eased to ${scorePct}% — increased snap tolerance and visual guidance.`;
 
       const log: AdaptiveAdjustmentLog = {
         timestamp: Date.now(),
         attemptIndex: this.attempts.length,
         previousLevel: this.currentLevel,
         newLevel: nextLevel,
-        score: latest.compositeScore,
+        score: latest.compositeScore ?? latest.accuracy,
         reasonAr,
         reasonEn,
       };
@@ -193,23 +228,25 @@ export class AdaptiveAIEngine {
       return log;
     }
 
-    // Step up challenge gradually if player demonstrates strong accuracy & stability
+    // Step up challenge gradually only when sufficient real motion data confirms strong performance
     if (
       this.consecutiveSuccesses >= 2 &&
+      validRecent.length >= 2 &&
+      rollingScore !== null &&
       rollingScore >= 0.72 &&
       currentIdx < LEVEL_ORDER.length - 1
     ) {
       const nextLevel = LEVEL_ORDER[currentIdx + 1];
       const latest = this.attempts[this.attempts.length - 1];
-      const reasonAr = `حقق أداؤك ${(rollingScore * 100).toFixed(0)}% مع دقة وثبات مرتفعين — تم تقليل المساعدة ورفع دقة التطابق المطلوبة.`;
-      const reasonEn = `Strong ${(rollingScore * 100).toFixed(0)}% composite accuracy & stability — tightened snap precision and reduced visual hints.`;
+      const reasonAr = `حقق أداؤك الحركي ${(rollingScore * 100).toFixed(0)}% مع دقة وثبات مرتفعين — تم تقليل المساعدة ورفع دقة التطابق المطلوبة.`;
+      const reasonEn = `Strong ${(rollingScore * 100).toFixed(0)}% motion performance & accuracy — tightened snap precision and reduced visual hints.`;
 
       const log: AdaptiveAdjustmentLog = {
         timestamp: Date.now(),
         attemptIndex: this.attempts.length,
         previousLevel: this.currentLevel,
         newLevel: nextLevel,
-        score: latest.compositeScore,
+        score: latest.compositeScore ?? latest.accuracy,
         reasonAr,
         reasonEn,
       };

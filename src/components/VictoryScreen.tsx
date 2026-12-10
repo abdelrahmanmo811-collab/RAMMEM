@@ -163,7 +163,9 @@ export function VictoryScreen({
                 {t.victory.stabilityLabel}
               </div>
               <div className="mt-1 font-mono text-2xl font-bold text-[#149A9A] tabular-nums">
-                {session.stabilityScorePercent}%
+                {session.motionPerformancePercent === null && session.stabilityScorePercent === 0
+                  ? '—'
+                  : `${session.stabilityScorePercent}%`}
               </div>
             </div>
 

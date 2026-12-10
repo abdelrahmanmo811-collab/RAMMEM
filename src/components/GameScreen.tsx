@@ -40,9 +40,11 @@ import type {
   ControlMode,
   GameSettings,
   Language,
+  MotionTrajectorySample,
   PieceId,
   Point2D,
   PuzzlePieceState,
+  SessionEventCounters,
   SessionRecord,
   TrackingSnapshot,
 } from '../types/game';
@@ -71,6 +73,7 @@ interface GoldParticle {
 
 interface DragTracker {
   pieceId: PieceId;
+  trackingSource: ControlMode;
   offsetX: number;
   offsetY: number;
   startTime: number;
@@ -79,10 +82,24 @@ interface DragTracker {
   prevX: number;
   prevY: number;
   pathLength: number;
-  stabilitySamples: number[];
+  samples: MotionTrajectorySample[];
+  lastSampleT: number;
   grabWristAngle: number;
+  lastWristCountedAngle: number;
+  lastWheelCountedAt: number;
   initialPieceRotation: number;
+  rotationEvents: number;
 }
+
+const EMPTY_COUNTERS = (): SessionEventCounters => ({
+  grabAttempts: 0,
+  successfulGrabs: 0,
+  failedGrabs: 0,
+  successfulPlacements: 0,
+  incorrectPlacements: 0,
+  rotationAttempts: 0,
+  totalHoldTimeMs: 0,
+});
 
 export function GameScreen({
   language,
@@ -113,6 +130,9 @@ export function GameScreen({
   const sessionStartRef = useRef<number>(Date.now());
   const sessionIdRef = useRef<string>(`sess_${Date.now()}`);
   const victoryTriggeredRef = useRef(false);
+  const eventCountersRef = useRef<SessionEventCounters>(EMPTY_COUNTERS());
+  const controlModeRef = useRef<ControlMode>(controlMode);
+  controlModeRef.current = controlMode;
 
   const [paused, setPaused] = useState(false);
   const [handDetected, setHandDetected] = useState(false);
@@ -157,13 +177,18 @@ export function GameScreen({
               successes.reduce((sum, a) => sum + a.durationMs, 0) / successes.length
             )
           : 0;
-      const avgStability =
-        attempts.length > 0
-          ? Math.round(
-              (attempts.reduce((sum, a) => sum + a.stability, 0) / attempts.length) *
-                100
-            )
-          : 0;
+
+      const avgNullable = (vals: Array<number | null | undefined>): number | null => {
+        const valid = vals.filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
+        if (valid.length === 0) return null;
+        return Math.round((valid.reduce((s, v) => s + v, 0) / valid.length) * 100);
+      };
+
+      const avgStability = avgNullable(attempts.map((a) => a.stability)) ?? 0;
+      const motionPerformancePercent = avgNullable(attempts.map((a) => a.compositeScore));
+      const smoothnessPercent = avgNullable(attempts.map((a) => a.movementSmoothness));
+      const pathEfficiencyPercent = avgNullable(attempts.map((a) => a.pathEfficiency));
+
       const endedAt = Date.now();
       return {
         id: sessionIdRef.current,
@@ -178,6 +203,10 @@ export function GameScreen({
         accuracyPercent: accuracy,
         averagePlacementTimeMs: avgTime,
         stabilityScorePercent: avgStability,
+        motionPerformancePercent,
+        smoothnessPercent,
+        pathEfficiencyPercent,
+        eventCounters: { ...eventCountersRef.current },
         finalDifficulty: aiEngineRef.current.getParams().level,
         attempts,
         difficultyHistory: aiEngineRef.current.getAdjustmentLog(),
@@ -218,6 +247,7 @@ export function GameScreen({
     dragRef.current = null;
     particlesRef.current = [];
     snapFlashRef.current = {};
+    eventCountersRef.current = EMPTY_COUNTERS();
 
     if (spritesRef.current) {
       piecesRef.current = createInitialPieces(
@@ -260,7 +290,16 @@ export function GameScreen({
 
   // Attach live webcam & MediaPipe when in camera mode
   useEffect(() => {
-    dragRef.current = null;
+    // Never mix mouse and camera samples inside a drag: cancel any in-flight drag on mode change
+    if (dragRef.current) {
+      const orphaned = piecesRef.current.find((p) => p.id === dragRef.current?.pieceId);
+      if (orphaned && !orphaned.placed) {
+        orphaned.x = dragRef.current.startX;
+        orphaned.y = dragRef.current.startY;
+        orphaned.rotationDeg = dragRef.current.initialPieceRotation;
+      }
+      dragRef.current = null;
+    }
     setActivePieceLabel(null);
     lastGestureRef.current = 'idle';
 
@@ -313,17 +352,27 @@ export function GameScreen({
       cx: number,
       cy: number,
       wristAngleDeg: number,
-      stabilitySample: number
+      source: ControlMode
     ) => {
       if (paused || dragRef.current || !spritesRef.current) return;
       const params = aiEngineRef.current.getParams();
+      eventCountersRef.current.grabAttempts += 1;
 
       const startDrag = (index: number, piece: PuzzlePieceState) => {
+        eventCountersRef.current.successfulGrabs += 1;
         piecesRef.current.splice(index, 1);
         piecesRef.current.push(piece);
 
+        const initSample: MotionTrajectorySample = {
+          t: 0,
+          x: Math.max(0, Math.min(1, piece.x / LOGICAL_CANVAS_WIDTH)),
+          y: Math.max(0, Math.min(1, piece.y / LOGICAL_CANVAS_HEIGHT)),
+          rotationDeg: piece.rotationDeg,
+        };
+
         dragRef.current = {
           pieceId: piece.id,
+          trackingSource: source,
           offsetX: piece.x - cx,
           offsetY: piece.y - cy,
           startTime: performance.now(),
@@ -332,9 +381,13 @@ export function GameScreen({
           prevX: piece.x,
           prevY: piece.y,
           pathLength: 0,
-          stabilitySamples: [stabilitySample],
+          samples: [initSample],
+          lastSampleT: 0,
           grabWristAngle: wristAngleDeg,
+          lastWristCountedAngle: wristAngleDeg,
+          lastWheelCountedAt: 0,
           initialPieceRotation: piece.rotationDeg,
+          rotationEvents: 0,
         };
         setActivePieceLabel(piece.id);
         audioService.playPickup();
@@ -370,6 +423,9 @@ export function GameScreen({
           return;
         }
       }
+
+      // Neither pass hit a fragment — record failed grab exactly once
+      eventCountersRef.current.failedGrabs += 1;
     },
     [paused]
   );
@@ -379,10 +435,10 @@ export function GameScreen({
       cx: number,
       cy: number,
       wristAngleDeg: number | null,
-      stabilitySample: number
+      source: ControlMode
     ) => {
       const drag = dragRef.current;
-      if (!drag || paused) return;
+      if (!drag || paused || drag.trackingSource !== source) return;
       const piece = piecesRef.current.find((p) => p.id === drag.pieceId);
       if (!piece || piece.placed) return;
 
@@ -397,10 +453,10 @@ export function GameScreen({
         nextY += (piece.targetY - nextY) * params.magnetStrength;
       }
 
-      drag.pathLength += Math.hypot(nextX - drag.prevX, nextY - drag.prevY);
+      const stepDist = Math.hypot(nextX - drag.prevX, nextY - drag.prevY);
+      drag.pathLength += stepDist;
       drag.prevX = nextX;
       drag.prevY = nextY;
-      drag.stabilitySamples.push(stabilitySample);
 
       piece.x = nextX;
       piece.y = nextY;
@@ -408,6 +464,26 @@ export function GameScreen({
       if (wristAngleDeg !== null && settings.wristRotationEnabled) {
         const deltaAngle = wristAngleDeg - drag.grabWristAngle;
         piece.rotationDeg = drag.initialPieceRotation + deltaAngle * 0.85;
+        if (Math.abs(wristAngleDeg - drag.lastWristCountedAngle) >= 6) {
+          drag.lastWristCountedAngle = wristAngleDeg;
+          drag.rotationEvents += 1;
+          eventCountersRef.current.rotationAttempts += 1;
+        }
+      }
+
+      // Throttle trajectory recording (>= 28ms or >= 2.5px move) & cap memory
+      const elapsed = performance.now() - drag.startTime;
+      if (
+        drag.samples.length < 600 &&
+        (elapsed - drag.lastSampleT >= 28 || stepDist >= 2.5)
+      ) {
+        drag.lastSampleT = elapsed;
+        drag.samples.push({
+          t: elapsed,
+          x: Math.max(0, Math.min(1, nextX / LOGICAL_CANVAS_WIDTH)),
+          y: Math.max(0, Math.min(1, nextY / LOGICAL_CANVAS_HEIGHT)),
+          rotationDeg: piece.rotationDeg,
+        });
       }
     },
     [paused, settings.wristRotationEnabled]
@@ -422,6 +498,27 @@ export function GameScreen({
     const piece = piecesRef.current.find((p) => p.id === drag.pieceId);
     if (!piece || piece.placed) return;
 
+    const nowMs = performance.now();
+    const durationMs = Math.max(0, nowMs - drag.startTime);
+
+    // Ensure release endpoint is always recorded cleanly
+    const finalNormX = Math.max(0, Math.min(1, piece.x / LOGICAL_CANVAS_WIDTH));
+    const finalNormY = Math.max(0, Math.min(1, piece.y / LOGICAL_CANVAS_HEIGHT));
+    const lastSample = drag.samples[drag.samples.length - 1];
+    if (
+      !lastSample ||
+      Math.abs(lastSample.x - finalNormX) > 0.001 ||
+      Math.abs(lastSample.y - finalNormY) > 0.001 ||
+      durationMs - lastSample.t >= 20
+    ) {
+      drag.samples.push({
+        t: durationMs,
+        x: finalNormX,
+        y: finalNormY,
+        rotationDeg: piece.rotationDeg,
+      });
+    }
+
     const params = aiEngineRef.current.getParams();
     const distanceErrorPx = Math.hypot(
       piece.x - piece.targetX,
@@ -432,29 +529,35 @@ export function GameScreen({
       piece.targetRotationDeg
     );
 
-    const directTravel = Math.max(
-      20,
-      Math.hypot(piece.x - drag.startX, piece.y - drag.startY)
-    );
-    const pathEfficiencyRatio = Math.max(1, drag.pathLength / directTravel);
-    const avgStability =
-      drag.stabilitySamples.reduce((a, b) => a + b, 0) /
-      Math.max(1, drag.stabilitySamples.length);
-
     const isHit =
       distanceErrorPx <= params.snapTolerancePx &&
       rotationErrorDeg <= params.rotationToleranceDeg;
 
     piece.attempts += 1;
+    eventCountersRef.current.totalHoldTimeMs += Math.round(durationMs);
+    if (isHit) {
+      eventCountersRef.current.successfulPlacements += 1;
+    } else {
+      eventCountersRef.current.incorrectPlacements += 1;
+    }
 
     const evalResult = aiEngineRef.current.evaluateAttempt({
+      sessionId: sessionIdRef.current,
       pieceId: piece.id,
+      trackingSource: drag.trackingSource,
       success: isHit,
-      distanceErrorPx,
+      canvasWidth: LOGICAL_CANVAS_WIDTH,
+      canvasHeight: LOGICAL_CANVAS_HEIGHT,
+      pickupPx: { x: drag.startX, y: drag.startY },
+      releasePx: { x: piece.x, y: piece.y },
+      targetPx: { x: piece.targetX, y: piece.targetY },
+      initialRotationDeg: drag.initialPieceRotation,
+      finalRotationDeg: piece.rotationDeg,
+      targetRotationDeg: piece.targetRotationDeg,
       rotationErrorDeg,
-      durationMs: performance.now() - drag.startTime,
-      pathEfficiencyRatio,
-      stabilitySample: avgStability,
+      rotationEvents: drag.rotationEvents,
+      durationMs,
+      samples: drag.samples,
     });
 
     setAdaptiveParams(evalResult.params);
@@ -479,6 +582,9 @@ export function GameScreen({
       );
     }
 
+    const motionInsight =
+      language === 'ar' ? evalResult.attempt.feedbackAr : evalResult.attempt.feedbackEn;
+
     if (isHit) {
       piece.placed = true;
       piece.x = piece.targetX;
@@ -489,7 +595,12 @@ export function GameScreen({
 
       spawnGoldenParticles(piece.targetX, piece.targetY, 40);
       audioService.playSnapSuccess();
-      showToast(t.game.placeSuccessToast, 'success');
+      showToast(
+        motionInsight
+          ? `${t.game.placeSuccessToast} — ${motionInsight}`
+          : t.game.placeSuccessToast,
+        'success'
+      );
 
       if (!evalResult.adjustment) {
         voiceService.speak(t.speech.placeSuccess, language);
@@ -517,7 +628,12 @@ export function GameScreen({
     } else {
       piece.lastErrorFeedbackAt = performance.now();
       audioService.playError();
-      showToast(t.game.placeErrorToast, 'error');
+      showToast(
+        motionInsight
+          ? `${t.game.placeErrorToast} — ${motionInsight}`
+          : t.game.placeErrorToast,
+        'error'
+      );
       if (!evalResult.adjustment) {
         voiceService.speak(t.speech.placeError, language);
       }
@@ -549,8 +665,12 @@ export function GameScreen({
 
       if (e.key === 'q' || e.key === 'Q' || e.key === 'ArrowLeft') {
         piece.rotationDeg -= 6;
+        drag.rotationEvents += 1;
+        eventCountersRef.current.rotationAttempts += 1;
       } else if (e.key === 'e' || e.key === 'E' || e.key === 'ArrowRight') {
         piece.rotationDeg += 6;
+        drag.rotationEvents += 1;
+        eventCountersRef.current.rotationAttempts += 1;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -613,14 +733,9 @@ export function GameScreen({
                 lastGestureRef.current === 'idle' &&
                 snap.gesture === 'pinching'
               ) {
-                attemptGrabAt(cx, cy, snap.wristAngleDeg, snap.stabilityScore);
+                attemptGrabAt(cx, cy, snap.wristAngleDeg, 'camera');
               } else if (snap.gesture === 'pinching' && dragRef.current) {
-                updateHeldPiece(
-                  cx,
-                  cy,
-                  snap.wristAngleDeg,
-                  snap.stabilityScore
-                );
+                updateHeldPiece(cx, cy, snap.wristAngleDeg, 'camera');
               } else if (
                 lastGestureRef.current === 'pinching' &&
                 snap.gesture === 'idle'
@@ -916,32 +1031,39 @@ export function GameScreen({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (controlMode !== 'mouse' || paused) return;
+    if (controlModeRef.current !== 'mouse' || paused) return;
     const pt = mapMouseToLogical(e.clientX, e.clientY);
     pointerPosRef.current = pt;
     e.currentTarget.setPointerCapture(e.pointerId);
-    attemptGrabAt(pt.x, pt.y, 0, 0.92);
+    attemptGrabAt(pt.x, pt.y, 0, 'mouse');
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = mapMouseToLogical(e.clientX, e.clientY);
     pointerPosRef.current = pt;
-    if (controlMode === 'mouse' && dragRef.current) {
-      updateHeldPiece(pt.x, pt.y, null, 0.92);
+    if (controlModeRef.current === 'mouse' && dragRef.current) {
+      updateHeldPiece(pt.x, pt.y, null, 'mouse');
     }
   };
 
   const handlePointerUp = () => {
-    if (controlMode === 'mouse' && dragRef.current) {
+    if (controlModeRef.current === 'mouse' && dragRef.current) {
       releaseHeldPiece();
     }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (!dragRef.current || paused) return;
-    const piece = piecesRef.current.find((p) => p.id === dragRef.current?.pieceId);
+    const drag = dragRef.current;
+    if (!drag || paused) return;
+    const piece = piecesRef.current.find((p) => p.id === drag.pieceId);
     if (!piece) return;
     piece.rotationDeg += e.deltaY > 0 ? 5 : -5;
+    const now = performance.now();
+    if (now - drag.lastWheelCountedAt >= 180) {
+      drag.lastWheelCountedAt = now;
+      drag.rotationEvents += 1;
+      eventCountersRef.current.rotationAttempts += 1;
+    }
   };
 
   const handleFinishNow = () => {

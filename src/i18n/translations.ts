@@ -136,6 +136,19 @@ export const TRANSLATIONS: Record<
       noAdjustments: string;
       disclaimer: string;
       backMenuBtn: string;
+      motionSectionTitle: string;
+      motionSectionSubtitle: string;
+      motionScoreLabel: string;
+      smoothnessLabel: string;
+      holdingStabilityLabel: string;
+      pathEfficiencyLabel: string;
+      targetAccuracyLabel: string;
+      failedAttemptsLabel: string;
+      grabStatsLabel: string;
+      rotationEventsLabel: string;
+      insufficientData: string;
+      motionProfileTitle: string;
+      formulaCaption: string;
     };
     howTo: {
       title: string;
@@ -303,6 +316,21 @@ export const TRANSLATIONS: Record<
       disclaimer:
         'تنويه: رَمِّم نموذج تجريبي تفاعلي للترميم الرقمي ولا يُقدّم تشخيصاً طبياً أو ادعاءات علاجية.',
       backMenuBtn: 'العودة للرئيسية',
+      motionSectionTitle: 'الذكاء الحركي وتفسير الأداء',
+      motionSectionSubtitle:
+        'تحليل جودة الحركة من المسار الفعلي المسجّل أثناء الالتقاط والتحريك والتثبيت.',
+      motionScoreLabel: 'مؤشر الأداء الحركي',
+      smoothnessLabel: 'سلاسة الحركة',
+      holdingStabilityLabel: 'ثبات الإمساك',
+      pathEfficiencyLabel: 'كفاءة المسار',
+      targetAccuracyLabel: 'دقة الهدف',
+      failedAttemptsLabel: 'محاولات غير مكتملة',
+      grabStatsLabel: 'الالتقاط (ناجح / فاشل)',
+      rotationEventsLabel: 'تعديلات التدوير',
+      insufficientData: 'بيانات حركة غير كافية',
+      motionProfileTitle: 'توزيع مقاييس الذكاء الحركي',
+      formulaCaption:
+        'المعادلة: 0.30 دقة الهدف + 0.25 ثبات الإمساك + 0.25 التحكم في الحركة + 0.20 كفاءة الزمن',
     },
     howTo: {
       title: 'دليل الترميم والتحكم',
@@ -475,6 +503,21 @@ export const TRANSLATIONS: Record<
       disclaimer:
         'Note: RAMMEM is an experimental interactive prototype and does not provide medical diagnosis or clinical claims.',
       backMenuBtn: 'Back to Main Menu',
+      motionSectionTitle: 'Motion Intelligence & Trajectory Analysis',
+      motionSectionSubtitle:
+        'Explainable motion quality derived strictly from recorded pickup, drag, and placement trajectories.',
+      motionScoreLabel: 'Motion Performance Score',
+      smoothnessLabel: 'Movement Smoothness',
+      holdingStabilityLabel: 'Holding Stability',
+      pathEfficiencyLabel: 'Path Efficiency',
+      targetAccuracyLabel: 'Target Accuracy',
+      failedAttemptsLabel: 'Failed Placements',
+      grabStatsLabel: 'Grabs (Success / Failed)',
+      rotationEventsLabel: 'Rotation Adjustments',
+      insufficientData: 'Insufficient movement data',
+      motionProfileTitle: 'Motion Intelligence Breakdown',
+      formulaCaption:
+        'Formula: 0.30 Target Accuracy + 0.25 Holding Stability + 0.25 Movement Control + 0.20 Time Efficiency',
     },
     howTo: {
       title: 'Restoration & Gesture Guide',
