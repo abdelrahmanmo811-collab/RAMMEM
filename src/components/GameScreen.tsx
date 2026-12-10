@@ -1,0 +1,1227 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  Hand,
+  MousePointer2,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { DIFFICULTY_LABELS, PIECE_LABELS, TRANSLATIONS } from '../i18n/translations';
+import { AdaptiveAIEngine } from '../services/adaptiveAIService';
+import { audioService } from '../services/audioService';
+import { cameraService } from '../services/cameraService';
+import {
+  GestureRecognizer,
+  HAND_CONNECTIONS,
+} from '../services/gestureService';
+import { handTrackingService } from '../services/handTrackingService';
+import {
+  buildPieceSprites,
+  createInitialPieces,
+  hitTestPiece,
+  LOGICAL_CANVAS_HEIGHT,
+  LOGICAL_CANVAS_WIDTH,
+  MASK_FRAME,
+  MASK_IMAGE_URL,
+  normalizeAngleDiff,
+  type PieceSpriteAsset,
+} from '../services/puzzleService';
+import { saveSessionRecord } from '../services/storageService';
+import { voiceService } from '../services/voiceService';
+import type {
+  AdaptiveAdjustmentLog,
+  AdaptiveParams,
+  AttemptRecord,
+  ControlMode,
+  GameSettings,
+  Language,
+  PieceId,
+  Point2D,
+  PuzzlePieceState,
+  SessionRecord,
+  TrackingSnapshot,
+} from '../types/game';
+
+interface GameScreenProps {
+  language: Language;
+  settings: GameSettings;
+  controlMode: ControlMode;
+  onChangeControlMode: (mode: ControlMode) => void;
+  onToggleAudio: () => void;
+  onToggleVoice: () => void;
+  onCompleteVictory: (session: SessionRecord) => void;
+  onExitToDashboard: (session: SessionRecord) => void;
+}
+
+interface GoldParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+}
+
+interface DragTracker {
+  pieceId: PieceId;
+  offsetX: number;
+  offsetY: number;
+  startTime: number;
+  startX: number;
+  startY: number;
+  prevX: number;
+  prevY: number;
+  pathLength: number;
+  stabilitySamples: number[];
+  grabWristAngle: number;
+  initialPieceRotation: number;
+}
+
+export function GameScreen({
+  language,
+  settings,
+  controlMode,
+  onChangeControlMode,
+  onToggleAudio,
+  onToggleVoice,
+  onCompleteVictory,
+  onExitToDashboard,
+}: GameScreenProps) {
+  const t = TRANSLATIONS[language];
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const miniVideoRef = useRef<HTMLVideoElement | null>(null);
+  const miniOverlayRef = useRef<HTMLCanvasElement | null>(null);
+
+  const spritesRef = useRef<Record<PieceId, PieceSpriteAsset> | null>(null);
+  const piecesRef = useRef<PuzzlePieceState[]>([]);
+  const particlesRef = useRef<GoldParticle[]>([]);
+  const dragRef = useRef<DragTracker | null>(null);
+  const aiEngineRef = useRef(new AdaptiveAIEngine());
+  const gestureRef = useRef(new GestureRecognizer());
+  const lastGestureRef = useRef<'idle' | 'pinching'>('idle');
+  const pointerPosRef = useRef<Point2D>({ x: LOGICAL_CANVAS_WIDTH / 2, y: LOGICAL_CANVAS_HEIGHT / 2 });
+  const hoveredPieceRef = useRef<PieceId | null>(null);
+  const snapFlashRef = useRef<Record<string, number>>({});
+  const sessionStartRef = useRef<number>(Date.now());
+  const sessionIdRef = useRef<string>(`sess_${Date.now()}`);
+  const victoryTriggeredRef = useRef(false);
+
+  const [paused, setPaused] = useState(false);
+  const [handDetected, setHandDetected] = useState(false);
+  const [isPinching, setIsPinching] = useState(false);
+  const [completedCount, setCompletedCount] = useState(0);
+  const [attemptsCount, setAttemptsCount] = useState(0);
+  const [accuracyPct, setAccuracyPct] = useState(100);
+  const [adaptiveParams, setAdaptiveParams] = useState<AdaptiveParams>(() =>
+    aiEngineRef.current.getParams()
+  );
+  const [aiBanner, setAiBanner] = useState<AdaptiveAdjustmentLog | null>(null);
+  const [feedbackToast, setFeedbackToast] = useState<{
+    text: string;
+    tone: 'success' | 'error' | 'info';
+  } | null>(null);
+  const [activePieceLabel, setActivePieceLabel] = useState<PieceId | null>(null);
+  const [cameraBanner, setCameraBanner] = useState(false);
+
+  const showToast = useCallback(
+    (text: string, tone: 'success' | 'error' | 'info') => {
+      setFeedbackToast({ text, tone });
+      window.setTimeout(() => {
+        setFeedbackToast((curr) => (curr?.text === text ? null : curr));
+      }, 2800);
+    },
+    []
+  );
+
+  const buildSessionSnapshot = useCallback(
+    (overrideCompleted?: number): SessionRecord => {
+      const attempts = aiEngineRef.current.getAttempts();
+      const successes = attempts.filter((a) => a.success);
+      const completed =
+        overrideCompleted ?? piecesRef.current.filter((p) => p.placed).length;
+      const accuracy =
+        attempts.length > 0
+          ? Math.round((successes.length / attempts.length) * 100)
+          : 0;
+      const avgTime =
+        successes.length > 0
+          ? Math.round(
+              successes.reduce((sum, a) => sum + a.durationMs, 0) / successes.length
+            )
+          : 0;
+      const avgStability =
+        attempts.length > 0
+          ? Math.round(
+              (attempts.reduce((sum, a) => sum + a.stability, 0) / attempts.length) *
+                100
+            )
+          : 0;
+      const endedAt = Date.now();
+      return {
+        id: sessionIdRef.current,
+        startedAt: sessionStartRef.current,
+        endedAt,
+        durationMs: endedAt - sessionStartRef.current,
+        controlMode,
+        completedPieces: completed,
+        totalPieces: 6,
+        totalAttempts: attempts.length,
+        successfulAttempts: successes.length,
+        accuracyPercent: accuracy,
+        averagePlacementTimeMs: avgTime,
+        stabilityScorePercent: avgStability,
+        finalDifficulty: aiEngineRef.current.getParams().level,
+        attempts,
+        difficultyHistory: aiEngineRef.current.getAdjustmentLog(),
+      };
+    },
+    [controlMode]
+  );
+
+  const spawnGoldenParticles = useCallback((cx: number, cy: number, count = 36) => {
+    const palette = ['#F6E2A5', '#D4AF37', '#149A9A', '#E8C96A'];
+    for (let i = 0; i < count; i += 1) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const speed = 1.4 + Math.random() * 4.2;
+      particlesRef.current.push({
+        x: cx + (Math.random() - 0.5) * 24,
+        y: cy + (Math.random() - 0.5) * 24,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.8,
+        life: 0,
+        maxLife: 38 + Math.random() * 24,
+        size: 2.5 + Math.random() * 4,
+        color: palette[i % palette.length],
+      });
+    }
+  }, []);
+
+  const resetGameSession = useCallback(() => {
+    victoryTriggeredRef.current = false;
+    sessionIdRef.current = `sess_${Date.now()}`;
+    sessionStartRef.current = Date.now();
+    aiEngineRef.current.reset('balanced');
+    setAdaptiveParams(aiEngineRef.current.getParams());
+    setAiBanner(null);
+    setCompletedCount(0);
+    setAttemptsCount(0);
+    setAccuracyPct(100);
+    setPaused(false);
+    dragRef.current = null;
+    particlesRef.current = [];
+    snapFlashRef.current = {};
+
+    if (spritesRef.current) {
+      piecesRef.current = createInitialPieces(
+        spritesRef.current,
+        settings.wristRotationEnabled
+      );
+    }
+
+    audioService.startAmbient();
+    voiceService.speak(t.speech.gameStart, language);
+  }, [language, settings.wristRotationEnabled, t.speech.gameStart]);
+
+  // Load pharaoh mask artwork & slice 6 sprites once
+  useEffect(() => {
+    let active = true;
+    const fallbackSprites = buildPieceSprites(null);
+    spritesRef.current = fallbackSprites;
+    piecesRef.current = createInitialPieces(
+      fallbackSprites,
+      settings.wristRotationEnabled
+    );
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = MASK_IMAGE_URL;
+    img.onload = () => {
+      if (!active) return;
+      spritesRef.current = buildPieceSprites(img);
+    };
+
+    audioService.startAmbient();
+    voiceService.speak(t.speech.gameStart, language);
+
+    return () => {
+      active = false;
+    };
+    // Run only on initial mount of a game session
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Attach live webcam & MediaPipe when in camera mode
+  useEffect(() => {
+    dragRef.current = null;
+    setActivePieceLabel(null);
+    lastGestureRef.current = 'idle';
+
+    if (controlMode !== 'camera') {
+      setHandDetected(false);
+      setIsPinching(false);
+      return;
+    }
+
+    let cancelled = false;
+    const setupCam = async () => {
+      let stream = cameraService.getActiveStream();
+      if (!stream || stream.getTracks().every((tr) => tr.readyState !== 'live')) {
+        const res = await cameraService.requestCamera();
+        stream = res.stream;
+      }
+
+      if (cancelled) {
+        if (stream) cameraService.stopCamera();
+        return;
+      }
+      if (!stream) {
+        setCameraBanner(true);
+        onChangeControlMode('mouse');
+        return;
+      }
+
+      if (miniVideoRef.current) {
+        try {
+          handTrackingService.resetVideoClock();
+          await cameraService.attachToVideo(miniVideoRef.current, stream);
+          await handTrackingService.initialize();
+        } catch {
+          if (!cancelled) {
+            setCameraBanner(true);
+            onChangeControlMode('mouse');
+          }
+        }
+      }
+    };
+
+    void setupCam();
+    return () => {
+      cancelled = true;
+    };
+  }, [controlMode, onChangeControlMode]);
+
+  const attemptGrabAt = useCallback(
+    (
+      cx: number,
+      cy: number,
+      wristAngleDeg: number,
+      stabilitySample: number
+    ) => {
+      if (paused || dragRef.current || !spritesRef.current) return;
+      const params = aiEngineRef.current.getParams();
+
+      const startDrag = (index: number, piece: PuzzlePieceState) => {
+        piecesRef.current.splice(index, 1);
+        piecesRef.current.push(piece);
+
+        dragRef.current = {
+          pieceId: piece.id,
+          offsetX: piece.x - cx,
+          offsetY: piece.y - cy,
+          startTime: performance.now(),
+          startX: piece.x,
+          startY: piece.y,
+          prevX: piece.x,
+          prevY: piece.y,
+          pathLength: 0,
+          stabilitySamples: [stabilitySample],
+          grabWristAngle: wristAngleDeg,
+          initialPieceRotation: piece.rotationDeg,
+        };
+        setActivePieceLabel(piece.id);
+        audioService.playPickup();
+      };
+
+      // Pass 1: exact polygon hit-test (top-most unplaced piece first)
+      for (let i = piecesRef.current.length - 1; i >= 0; i -= 1) {
+        const piece = piecesRef.current[i];
+        const sprite = spritesRef.current[piece.id];
+        if (sprite && hitTestPiece(piece, sprite, cx, cy, params.pieceScale)) {
+          startDrag(i, piece);
+          return;
+        }
+      }
+
+      // Pass 2: forgiving 14px halo for hand-tracking pinch ease on narrow pieces
+      const halo = 14;
+      const offsets: Array<[number, number]> = [
+        [halo, 0],
+        [-halo, 0],
+        [0, halo],
+        [0, -halo],
+      ];
+      for (let i = piecesRef.current.length - 1; i >= 0; i -= 1) {
+        const piece = piecesRef.current[i];
+        const sprite = spritesRef.current[piece.id];
+        if (!sprite) continue;
+        const nearHit = offsets.some(([ox, oy]) =>
+          hitTestPiece(piece, sprite, cx + ox, cy + oy, params.pieceScale)
+        );
+        if (nearHit) {
+          startDrag(i, piece);
+          return;
+        }
+      }
+    },
+    [paused]
+  );
+
+  const updateHeldPiece = useCallback(
+    (
+      cx: number,
+      cy: number,
+      wristAngleDeg: number | null,
+      stabilitySample: number
+    ) => {
+      const drag = dragRef.current;
+      if (!drag || paused) return;
+      const piece = piecesRef.current.find((p) => p.id === drag.pieceId);
+      if (!piece || piece.placed) return;
+
+      const params = aiEngineRef.current.getParams();
+      let nextX = Math.max(70, Math.min(LOGICAL_CANVAS_WIDTH - 70, cx + drag.offsetX));
+      let nextY = Math.max(70, Math.min(LOGICAL_CANVAS_HEIGHT - 70, cy + drag.offsetY));
+
+      // Gentle magnetic pull near target when adaptive magnetStrength > 0
+      const distToTarget = Math.hypot(nextX - piece.targetX, nextY - piece.targetY);
+      if (distToTarget < params.snapTolerancePx * 1.45 && params.magnetStrength > 0) {
+        nextX += (piece.targetX - nextX) * params.magnetStrength;
+        nextY += (piece.targetY - nextY) * params.magnetStrength;
+      }
+
+      drag.pathLength += Math.hypot(nextX - drag.prevX, nextY - drag.prevY);
+      drag.prevX = nextX;
+      drag.prevY = nextY;
+      drag.stabilitySamples.push(stabilitySample);
+
+      piece.x = nextX;
+      piece.y = nextY;
+
+      if (wristAngleDeg !== null && settings.wristRotationEnabled) {
+        const deltaAngle = wristAngleDeg - drag.grabWristAngle;
+        piece.rotationDeg = drag.initialPieceRotation + deltaAngle * 0.85;
+      }
+    },
+    [paused, settings.wristRotationEnabled]
+  );
+
+  const releaseHeldPiece = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    setActivePieceLabel(null);
+
+    const piece = piecesRef.current.find((p) => p.id === drag.pieceId);
+    if (!piece || piece.placed) return;
+
+    const params = aiEngineRef.current.getParams();
+    const distanceErrorPx = Math.hypot(
+      piece.x - piece.targetX,
+      piece.y - piece.targetY
+    );
+    const rotationErrorDeg = normalizeAngleDiff(
+      piece.rotationDeg,
+      piece.targetRotationDeg
+    );
+
+    const directTravel = Math.max(
+      20,
+      Math.hypot(piece.x - drag.startX, piece.y - drag.startY)
+    );
+    const pathEfficiencyRatio = Math.max(1, drag.pathLength / directTravel);
+    const avgStability =
+      drag.stabilitySamples.reduce((a, b) => a + b, 0) /
+      Math.max(1, drag.stabilitySamples.length);
+
+    const isHit =
+      distanceErrorPx <= params.snapTolerancePx &&
+      rotationErrorDeg <= params.rotationToleranceDeg;
+
+    piece.attempts += 1;
+
+    const evalResult = aiEngineRef.current.evaluateAttempt({
+      pieceId: piece.id,
+      success: isHit,
+      distanceErrorPx,
+      rotationErrorDeg,
+      durationMs: performance.now() - drag.startTime,
+      pathEfficiencyRatio,
+      stabilitySample: avgStability,
+    });
+
+    setAdaptiveParams(evalResult.params);
+
+    const allAttempts: AttemptRecord[] = aiEngineRef.current.getAttempts();
+    const totalSuccess = allAttempts.filter((a) => a.success).length;
+    setAttemptsCount(allAttempts.length);
+    setAccuracyPct(Math.round((totalSuccess / allAttempts.length) * 100));
+
+    if (evalResult.adjustment) {
+      setAiBanner(evalResult.adjustment);
+      const levelUp =
+        ['assisted', 'balanced', 'precision', 'master'].indexOf(
+          evalResult.adjustment.newLevel
+        ) >
+        ['assisted', 'balanced', 'precision', 'master'].indexOf(
+          evalResult.adjustment.previousLevel
+        );
+      voiceService.speak(
+        levelUp ? t.speech.difficultyUp : t.speech.difficultyDown,
+        language
+      );
+    }
+
+    if (isHit) {
+      piece.placed = true;
+      piece.x = piece.targetX;
+      piece.y = piece.targetY;
+      piece.rotationDeg = 0;
+      piece.placedAt = Date.now();
+      snapFlashRef.current[piece.id] = performance.now();
+
+      spawnGoldenParticles(piece.targetX, piece.targetY, 40);
+      audioService.playSnapSuccess();
+      showToast(t.game.placeSuccessToast, 'success');
+
+      if (!evalResult.adjustment) {
+        voiceService.speak(t.speech.placeSuccess, language);
+      }
+
+      const done = piecesRef.current.filter((p) => p.placed).length;
+      setCompletedCount(done);
+
+      const snapshotRecord = buildSessionSnapshot(done);
+      saveSessionRecord(snapshotRecord);
+
+      if (done === 6 && !victoryTriggeredRef.current) {
+        victoryTriggeredRef.current = true;
+        spawnGoldenParticles(
+          MASK_FRAME.x + MASK_FRAME.width / 2,
+          MASK_FRAME.y + MASK_FRAME.height / 2,
+          90
+        );
+        audioService.playVictory();
+        voiceService.speak(t.speech.victory, language);
+        window.setTimeout(() => {
+          onCompleteVictory(snapshotRecord);
+        }, 1250);
+      }
+    } else {
+      piece.lastErrorFeedbackAt = performance.now();
+      audioService.playError();
+      showToast(t.game.placeErrorToast, 'error');
+      if (!evalResult.adjustment) {
+        voiceService.speak(t.speech.placeError, language);
+      }
+      saveSessionRecord(buildSessionSnapshot());
+    }
+  }, [
+    buildSessionSnapshot,
+    language,
+    onCompleteVictory,
+    showToast,
+    spawnGoldenParticles,
+    t.game.placeErrorToast,
+    t.game.placeSuccessToast,
+    t.speech.difficultyDown,
+    t.speech.difficultyUp,
+    t.speech.placeError,
+    t.speech.placeSuccess,
+    t.speech.victory,
+  ]);
+
+  // Keyboard Q / E rotation support
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (paused) return;
+      const drag = dragRef.current;
+      if (!drag) return;
+      const piece = piecesRef.current.find((p) => p.id === drag.pieceId);
+      if (!piece) return;
+
+      if (e.key === 'q' || e.key === 'Q' || e.key === 'ArrowLeft') {
+        piece.rotationDeg -= 6;
+      } else if (e.key === 'e' || e.key === 'E' || e.key === 'ArrowRight') {
+        piece.rotationDeg += 6;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [paused]);
+
+  // Main 60fps HTML5 Canvas render & MediaPipe tracking loop
+  useEffect(() => {
+    let rafId = 0;
+
+    const drawMiniLandmarks = (snap: TrackingSnapshot) => {
+      const miniCanvas = miniOverlayRef.current;
+      if (!miniCanvas) return;
+      const mctx = miniCanvas.getContext('2d');
+      if (!mctx) return;
+      mctx.clearRect(0, 0, miniCanvas.width, miniCanvas.height);
+      if (!snap.handDetected || snap.landmarks.length < 21) return;
+
+      const w = miniCanvas.width;
+      const h = miniCanvas.height;
+      mctx.strokeStyle = snap.gesture === 'pinching' ? '#149A9A' : '#E8C96A';
+      mctx.lineWidth = 1.8;
+      for (const [a, b] of HAND_CONNECTIONS) {
+        const pa = snap.landmarks[a];
+        const pb = snap.landmarks[b];
+        mctx.beginPath();
+        mctx.moveTo(pa.x * w, pa.y * h);
+        mctx.lineTo(pb.x * w, pb.y * h);
+        mctx.stroke();
+      }
+      snap.landmarks.forEach((pt, idx) => {
+        mctx.beginPath();
+        mctx.arc(pt.x * w, pt.y * h, idx === 4 || idx === 8 ? 3.5 : 2, 0, Math.PI * 2);
+        mctx.fillStyle = idx === 4 || idx === 8 ? '#149A9A' : '#F6E2A5';
+        mctx.fill();
+      });
+    };
+
+    const renderFrame = (now: number) => {
+      // 1. Update camera tracking if active
+      if (controlMode === 'camera' && !paused) {
+        const video = miniVideoRef.current;
+        if (video && video.readyState >= 2) {
+          const frame = handTrackingService.detectFrame(video);
+          if (frame) {
+            const snap = gestureRef.current.process(
+              frame.landmarks,
+              frame.handedness
+            );
+            setHandDetected(snap.handDetected);
+            setIsPinching(snap.gesture === 'pinching');
+            drawMiniLandmarks(snap);
+
+            if (snap.handDetected) {
+              const cx = snap.cursor.x * LOGICAL_CANVAS_WIDTH;
+              const cy = snap.cursor.y * LOGICAL_CANVAS_HEIGHT;
+              pointerPosRef.current = { x: cx, y: cy };
+
+              if (
+                lastGestureRef.current === 'idle' &&
+                snap.gesture === 'pinching'
+              ) {
+                attemptGrabAt(cx, cy, snap.wristAngleDeg, snap.stabilityScore);
+              } else if (snap.gesture === 'pinching' && dragRef.current) {
+                updateHeldPiece(
+                  cx,
+                  cy,
+                  snap.wristAngleDeg,
+                  snap.stabilityScore
+                );
+              } else if (
+                lastGestureRef.current === 'pinching' &&
+                snap.gesture === 'idle'
+              ) {
+                releaseHeldPiece();
+              }
+              lastGestureRef.current = snap.gesture;
+            } else if (lastGestureRef.current === 'pinching' && snap.gesture === 'idle') {
+              releaseHeldPiece();
+              lastGestureRef.current = 'idle';
+            }
+          }
+        }
+      }
+
+      // 2. Render workbench canvas
+      const canvas = canvasRef.current;
+      const sprites = spritesRef.current;
+      if (canvas && sprites) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, LOGICAL_CANVAS_WIDTH, LOGICAL_CANVAS_HEIGHT);
+
+          // Royal pedestal background
+          const bgGrad = ctx.createRadialGradient(
+            LOGICAL_CANVAS_WIDTH / 2,
+            LOGICAL_CANVAS_HEIGHT / 2,
+            40,
+            LOGICAL_CANVAS_WIDTH / 2,
+            LOGICAL_CANVAS_HEIGHT / 2,
+            640
+          );
+          bgGrad.addColorStop(0, '#1D1710');
+          bgGrad.addColorStop(0.6, '#110E0A');
+          bgGrad.addColorStop(1, '#080706');
+          ctx.fillStyle = bgGrad;
+          ctx.fillRect(0, 0, LOGICAL_CANVAS_WIDTH, LOGICAL_CANVAS_HEIGHT);
+
+          // Subtle side trays for fractured fragments
+          ctx.strokeStyle = 'rgba(212, 175, 55, 0.14)';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(24, 24, LOGICAL_CANVAS_WIDTH - 48, LOGICAL_CANVAS_HEIGHT - 48);
+
+          // Central restoration pedestal arch
+          const frameCenterX = MASK_FRAME.x + MASK_FRAME.width / 2;
+          const frameCenterY = MASK_FRAME.y + MASK_FRAME.height / 2;
+          const aura = ctx.createRadialGradient(
+            frameCenterX,
+            frameCenterY,
+            30,
+            frameCenterX,
+            frameCenterY,
+            290
+          );
+          aura.addColorStop(0, 'rgba(212, 175, 55, 0.16)');
+          aura.addColorStop(1, 'rgba(212, 175, 55, 0)');
+          ctx.fillStyle = aura;
+          ctx.fillRect(
+            MASK_FRAME.x - 80,
+            MASK_FRAME.y - 40,
+            MASK_FRAME.width + 160,
+            MASK_FRAME.height + 80
+          );
+
+          const params = aiEngineRef.current.getParams();
+          const heldPiece = dragRef.current
+            ? piecesRef.current.find((p) => p.id === dragRef.current?.pieceId)
+            : null;
+
+          // Target slot guides (etched blueprint silhouettes)
+          for (const piece of piecesRef.current) {
+            const sprite = sprites[piece.id];
+            if (!sprite || piece.placed) continue;
+
+            const isHeld = heldPiece?.id === piece.id;
+            const dist = isHeld
+              ? Math.hypot(piece.x - piece.targetX, piece.y - piece.targetY)
+              : Infinity;
+            const rotDiff = isHeld
+              ? normalizeAngleDiff(piece.rotationDeg, piece.targetRotationDeg)
+              : Infinity;
+            const inSnapZone =
+              isHeld &&
+              dist <= params.snapTolerancePx &&
+              rotDiff <= params.rotationToleranceDeg;
+
+            const alpha = inSnapZone
+              ? 0.92
+              : isHeld
+                ? Math.min(0.85, params.guidanceOpacity + 0.22)
+                : params.guidanceOpacity * 0.45;
+
+            ctx.save();
+            ctx.translate(sprite.targetCenter.x, sprite.targetCenter.y);
+            ctx.beginPath();
+            const outer = sprite.localOuter;
+            if (outer.length > 0) {
+              ctx.moveTo(outer[0].x, outer[0].y);
+              for (let k = 1; k < outer.length; k += 1) {
+                ctx.lineTo(outer[k].x, outer[k].y);
+              }
+              ctx.closePath();
+            }
+            for (const hole of sprite.localHoles) {
+              if (hole.length > 0) {
+                ctx.moveTo(hole[0].x, hole[0].y);
+                for (let k = 1; k < hole.length; k += 1) {
+                  ctx.lineTo(hole[k].x, hole[k].y);
+                }
+                ctx.closePath();
+              }
+            }
+            ctx.fillStyle = inSnapZone
+              ? 'rgba(20, 154, 154, 0.20)'
+              : `rgba(212, 175, 55, ${alpha * 0.14})`;
+            ctx.fill('evenodd');
+
+            ctx.strokeStyle = inSnapZone
+              ? 'rgba(74, 227, 227, 0.95)'
+              : `rgba(232, 201, 106, ${alpha})`;
+            ctx.lineWidth = inSnapZone ? 3 : 1.5;
+            ctx.setLineDash(inSnapZone ? [] : [6, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            if (isHeld && dist <= params.snapTolerancePx && rotDiff > params.rotationToleranceDeg) {
+              ctx.font = 'bold 13px "JetBrains Mono", monospace';
+              ctx.fillStyle = '#F6E2A5';
+              ctx.textAlign = 'center';
+              ctx.fillText(`↻ ${Math.round(rotDiff)}°`, 0, -10);
+            }
+            ctx.restore();
+          }
+
+          // Hover hit-testing when idle
+          hoveredPieceRef.current = null;
+          if (!dragRef.current) {
+            for (let i = piecesRef.current.length - 1; i >= 0; i -= 1) {
+              const p = piecesRef.current[i];
+              const s = sprites[p.id];
+              if (
+                s &&
+                hitTestPiece(
+                  p,
+                  s,
+                  pointerPosRef.current.x,
+                  pointerPosRef.current.y,
+                  params.pieceScale
+                )
+              ) {
+                hoveredPieceRef.current = p.id;
+                break;
+              }
+            }
+          }
+
+          // Render placed pieces first, then loose pieces on top
+          const orderedPieces = [
+            ...piecesRef.current.filter((p) => p.placed),
+            ...piecesRef.current.filter((p) => !p.placed),
+          ];
+
+          for (const piece of orderedPieces) {
+            const sprite = sprites[piece.id];
+            if (!sprite) continue;
+
+            const isHeld = dragRef.current?.pieceId === piece.id;
+            const isHovered = hoveredPieceRef.current === piece.id;
+            const recentError = now - piece.lastErrorFeedbackAt < 520;
+            const recentSnap = snapFlashRef.current[piece.id]
+              ? now - snapFlashRef.current[piece.id] < 900
+              : false;
+
+            const drawScale = piece.placed
+              ? 1
+              : isHeld
+                ? params.pieceScale * 1.04
+                : params.pieceScale;
+
+            ctx.save();
+            ctx.translate(
+              piece.x + (recentError ? Math.sin(now * 0.05) * 5 : 0),
+              piece.y
+            );
+            ctx.rotate((piece.rotationDeg * Math.PI) / 180);
+            ctx.scale(drawScale, drawScale);
+
+            if (!piece.placed) {
+              ctx.shadowColor = isHeld
+                ? 'rgba(20, 154, 154, 0.5)'
+                : isHovered
+                  ? 'rgba(232, 201, 106, 0.45)'
+                  : 'rgba(0, 0, 0, 0.65)';
+              ctx.shadowBlur = isHeld ? 24 : 14;
+              ctx.shadowOffsetY = isHeld ? 10 : 5;
+            } else if (recentSnap) {
+              ctx.shadowColor = 'rgba(246, 226, 165, 0.85)';
+              ctx.shadowBlur = 26;
+            }
+
+            ctx.drawImage(
+              sprite.canvas,
+              -sprite.spriteWidth / 2,
+              -sprite.spriteHeight / 2
+            );
+
+            if (recentError || isHovered || isHeld) {
+              ctx.shadowBlur = 0;
+              ctx.beginPath();
+              const outer = sprite.localOuter;
+              if (outer.length > 0) {
+                ctx.moveTo(outer[0].x, outer[0].y);
+                for (let k = 1; k < outer.length; k += 1) {
+                  ctx.lineTo(outer[k].x, outer[k].y);
+                }
+                ctx.closePath();
+              }
+              ctx.strokeStyle = recentError
+                ? '#E07A5F'
+                : isHeld
+                  ? '#4AE3E3'
+                  : '#F6E2A5';
+              ctx.lineWidth = isHeld || recentError ? 3 : 2;
+              ctx.stroke();
+            }
+
+            ctx.restore();
+          }
+
+          // Render golden celebration particles
+          for (let i = particlesRef.current.length - 1; i >= 0; i -= 1) {
+            const pt = particlesRef.current[i];
+            pt.x += pt.vx;
+            pt.y += pt.vy;
+            pt.vy += 0.04;
+            pt.life += 1;
+            const alpha = Math.max(0, 1 - pt.life / pt.maxLife);
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = pt.color;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (pt.life >= pt.maxLife) {
+              particlesRef.current.splice(i, 1);
+            }
+          }
+
+          // Render custom interaction cursor (for camera hand tracking or visual clarity)
+          if (controlMode === 'camera' && handDetected) {
+            const curX = pointerPosRef.current.x;
+            const curY = pointerPosRef.current.y;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(curX, curY, isPinching ? 12 : 18, 0, Math.PI * 2);
+            ctx.strokeStyle = isPinching ? '#4AE3E3' : '#E8C96A';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(curX, curY, isPinching ? 5 : 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = isPinching ? '#149A9A' : '#F6E2A5';
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    rafId = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    attemptGrabAt,
+    controlMode,
+    handDetected,
+    isPinching,
+    paused,
+    releaseHeldPiece,
+    updateHeldPiece,
+  ]);
+
+  // Mouse pointer helpers
+  const mapMouseToLogical = (clientX: number, clientY: number): Point2D => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * LOGICAL_CANVAS_WIDTH,
+      y: ((clientY - rect.top) / rect.height) * LOGICAL_CANVAS_HEIGHT,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (controlMode !== 'mouse' || paused) return;
+    const pt = mapMouseToLogical(e.clientX, e.clientY);
+    pointerPosRef.current = pt;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    attemptGrabAt(pt.x, pt.y, 0, 0.92);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = mapMouseToLogical(e.clientX, e.clientY);
+    pointerPosRef.current = pt;
+    if (controlMode === 'mouse' && dragRef.current) {
+      updateHeldPiece(pt.x, pt.y, null, 0.92);
+    }
+  };
+
+  const handlePointerUp = () => {
+    if (controlMode === 'mouse' && dragRef.current) {
+      releaseHeldPiece();
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (!dragRef.current || paused) return;
+    const piece = piecesRef.current.find((p) => p.id === dragRef.current?.pieceId);
+    if (!piece) return;
+    piece.rotationDeg += e.deltaY > 0 ? 5 : -5;
+  };
+
+  const handleFinishNow = () => {
+    const record = buildSessionSnapshot();
+    if (record.totalAttempts > 0) {
+      saveSessionRecord(record);
+    }
+    onExitToDashboard(record);
+  };
+
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+      {/* Compact Game HUD Header */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4AF37]/20 bg-[#12100D] px-5 py-3">
+        <div className="flex flex-wrap items-center gap-5 text-sm">
+          <div>
+            <span className="text-xs text-[#A89B82]">{t.game.progressLabel}: </span>
+            <strong className="font-mono text-base text-[#E8C96A] tabular-nums">
+              {completedCount}/6
+            </strong>
+          </div>
+
+          <span className="text-[#D4AF37]/25" aria-hidden="true">
+            ·
+          </span>
+
+          <div>
+            <span className="text-xs text-[#A89B82]">{t.game.accuracyLabel}: </span>
+            <strong className="font-mono text-base text-[#EDE3CE] tabular-nums">
+              {attemptsCount > 0 ? `${accuracyPct}%` : '—'}
+            </strong>
+          </div>
+
+          <span className="text-[#D4AF37]/25" aria-hidden="true">
+            ·
+          </span>
+
+          <div>
+            <span className="text-xs text-[#A89B82]">{t.game.difficultyLabel}: </span>
+            <strong className="text-[#149A9A]">
+              {DIFFICULTY_LABELS[adaptiveParams.level][language]}
+            </strong>
+          </div>
+
+          <span className="text-[#D4AF37]/25" aria-hidden="true">
+            ·
+          </span>
+
+          <div className="flex items-center gap-1.5 text-xs text-[#C7B99D]">
+            {controlMode === 'camera' ? (
+              <>
+                <Hand
+                  className={`h-4 w-4 ${handDetected ? 'text-[#149A9A]' : 'text-[#A89B82]'}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {t.game.controlCamera}
+                  {handDetected ? ' (21/21)' : ''}
+                </span>
+              </>
+            ) : (
+              <>
+                <MousePointer2 className="h-4 w-4 text-[#E8C96A]" aria-hidden="true" />
+                <span>{t.game.controlMouse}</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Action Controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onChangeControlMode(controlMode === 'camera' ? 'mouse' : 'camera')
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/25 bg-[#1B1712] px-3 py-2 text-xs font-semibold text-[#EDE3CE] transition-colors hover:border-[#D4AF37] whitespace-nowrap cursor-pointer"
+          >
+            {controlMode === 'camera' ? (
+              <>
+                <MousePointer2 className="h-3.5 w-3.5 text-[#149A9A]" aria-hidden="true" />
+                <span>{t.game.switchToMouse}</span>
+              </>
+            ) : (
+              <>
+                <Camera className="h-3.5 w-3.5 text-[#E8C96A]" aria-hidden="true" />
+                <span>{t.game.switchToCamera}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleAudio}
+            aria-label="Toggle Sound"
+            className="rounded-lg border border-[#D4AF37]/20 bg-[#1B1712] p-2 text-[#E8C96A] hover:bg-[#262018] cursor-pointer"
+          >
+            {settings.sfxEnabled || settings.musicEnabled ? (
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <VolumeX className="h-4 w-4 text-[#A89B82]" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleVoice}
+            className={`rounded-lg border px-3 py-2 text-xs font-medium whitespace-nowrap cursor-pointer ${
+              settings.voiceEnabled
+                ? 'border-[#149A9A]/45 bg-[#149A9A]/15 text-[#EDE3CE]'
+                : 'border-[#D4AF37]/20 bg-[#1B1712] text-[#A89B82]'
+            }`}
+          >
+            {t.game.narrationLabel}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPaused((p) => !p)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/25 bg-[#1B1712] px-3 py-2 text-xs font-semibold text-[#EDE3CE] hover:bg-[#262018] whitespace-nowrap cursor-pointer"
+          >
+            {paused ? (
+              <>
+                <Play className="h-3.5 w-3.5 text-[#E8C96A]" aria-hidden="true" />
+                <span>{t.game.resume}</span>
+              </>
+            ) : (
+              <>
+                <Pause className="h-3.5 w-3.5 text-[#E8C96A]" aria-hidden="true" />
+                <span>{t.game.pause}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={resetGameSession}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/25 bg-[#1B1712] px-3 py-2 text-xs font-semibold text-[#EDE3CE] hover:bg-[#262018] whitespace-nowrap cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t.game.restart}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleFinishNow}
+            className="rounded-lg bg-[#D4AF37]/15 px-3 py-2 text-xs font-semibold text-[#E8C96A] hover:bg-[#D4AF37]/25 whitespace-nowrap cursor-pointer"
+          >
+            {t.game.endSession}
+          </button>
+        </div>
+      </div>
+
+      {/* Camera Disconnected Banner if applicable */}
+      {cameraBanner && (
+        <div className="mb-3 rounded-lg border border-[#D4AF37]/30 bg-[#1B1712] px-4 py-2.5 text-xs text-[#E8C96A]">
+          {t.game.cameraLostBanner}
+        </div>
+      )}
+
+      {/* Main Playable Restoration Workbench */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#D4AF37]/30 bg-[#090807] shadow-2xl">
+        <canvas
+          ref={canvasRef}
+          width={LOGICAL_CANVAS_WIDTH}
+          height={LOGICAL_CANVAS_HEIGHT}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onWheel={handleWheel}
+          className="block aspect-[1120/680] w-full touch-none select-none cursor-grab active:cursor-grabbing"
+        />
+
+        {/* Mini Live Camera + 21-Landmark PiP in Camera Mode */}
+        {controlMode === 'camera' && (
+          <div className="pointer-events-none absolute bottom-3 end-3 w-40 overflow-hidden rounded-xl border border-[#D4AF37]/35 bg-[#090807]/90 shadow-lg sm:w-48">
+            <div className="relative aspect-[4/3] w-full">
+              <video
+                ref={miniVideoRef}
+                playsInline
+                muted
+                className="h-full w-full -scale-x-100 object-cover opacity-80"
+              />
+              <canvas
+                ref={miniOverlayRef}
+                width={192}
+                height={144}
+                className="absolute inset-0 h-full w-full"
+              />
+            </div>
+            <div className="flex items-center justify-between bg-[#12100D]/95 px-2.5 py-1 text-[11px] text-[#C7B99D]">
+              <span>{handDetected ? '21/21' : '0/21'}</span>
+              <span className={isPinching ? 'font-semibold text-[#4AE3E3]' : ''}>
+                {isPinching ? 'PINCH' : 'OPEN'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Active Piece / Hint Footer Overlay */}
+        <div className="pointer-events-none absolute top-3 start-3 flex flex-col gap-2">
+          <div className="rounded-lg border border-[#D4AF37]/25 bg-[#090807]/85 px-3.5 py-2 text-xs text-[#EDE3CE] backdrop-blur-sm">
+            {activePieceLabel ? (
+              <span>
+                {t.game.grabbedLabel}:{' '}
+                <strong className="text-[#4AE3E3]">
+                  {PIECE_LABELS[activePieceLabel][language]}
+                </strong>
+                {' · '}
+                <span className="text-[#A89B82]">
+                  {controlMode === 'camera'
+                    ? t.game.rotateHintCamera
+                    : t.game.rotateHintMouse}
+                </span>
+              </span>
+            ) : (
+              <span className="text-[#C7B99D]">{t.game.hoverHint}</span>
+            )}
+          </div>
+
+          {feedbackToast && (
+            <div
+              className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium backdrop-blur-sm ${
+                feedbackToast.tone === 'success'
+                  ? 'border-[#149A9A]/60 bg-[#149A9A]/20 text-[#EDE3CE]'
+                  : 'border-[#E07A5F]/60 bg-[#2A1812]/90 text-[#F4B8A8]'
+              }`}
+            >
+              {feedbackToast.tone === 'success' && (
+                <CheckCircle2 className="h-3.5 w-3.5 text-[#4AE3E3]" aria-hidden="true" />
+              )}
+              <span>{feedbackToast.text}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Adaptive AI Difficulty Explanation Card */}
+        {aiBanner && (
+          <div className="pointer-events-none absolute top-3 end-3 max-w-xs rounded-lg border border-[#149A9A]/45 bg-[#0E1A1A]/90 px-3.5 py-2.5 text-xs text-[#EDE3CE] backdrop-blur-sm">
+            <div className="flex items-center gap-1.5 font-semibold text-[#4AE3E3]">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {t.game.aiReasonPrefix} {DIFFICULTY_LABELS[aiBanner.newLevel][language]}
+              </span>
+            </div>
+            <p className="mt-1 leading-relaxed text-[#C7B99D]">
+              {language === 'ar' ? aiBanner.reasonAr : aiBanner.reasonEn}
+            </p>
+          </div>
+        )}
+
+        {/* Pause Overlay */}
+        {paused && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#090807]/85 p-6 text-center backdrop-blur-sm">
+            <h2 className="font-display text-3xl font-bold text-[#E8C96A]">
+              {t.game.pausedTitle}
+            </h2>
+            <p className="mt-2 max-w-md text-sm text-[#C7B99D]">
+              {t.game.pausedSubtitle}
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPaused(false)}
+                className="rounded-lg bg-[#D4AF37] px-6 py-3 text-sm font-bold text-[#090807] hover:bg-[#E8C96A] cursor-pointer"
+              >
+                {t.game.resume}
+              </button>
+              <button
+                type="button"
+                onClick={resetGameSession}
+                className="rounded-lg border border-[#D4AF37]/30 bg-[#1B1712] px-6 py-3 text-sm font-semibold text-[#EDE3CE] hover:bg-[#262018] cursor-pointer"
+              >
+                {t.game.restart}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
