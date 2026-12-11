@@ -6,7 +6,8 @@ export type ScreenId =
   | 'calibration'
   | 'game'
   | 'dashboard'
-  | 'victory';
+  | 'victory'
+  | 'training';
 
 export type ControlMode = 'camera' | 'mouse';
 
@@ -219,3 +220,108 @@ export interface GameSettings {
   wristRotationEnabled: boolean;
   preferredControlMode: ControlMode;
 }
+
+export type TrainingSkillId =
+  | 'target_accuracy'
+  | 'holding_stability'
+  | 'smooth_movement'
+  | 'path_efficiency'
+  | 'pinch_control';
+
+export type TrainingDifficulty = 'foundational' | 'standard' | 'focused';
+
+export type TrainingDataStatus = 'no_data' | 'insufficient_data' | 'ready';
+
+export interface TrainingEvidenceMetric {
+  skillId: TrainingSkillId;
+  /** Real recorded average score in [0, 1], or null if evidence is insufficient */
+  averageValue: number | null;
+  validSampleCount: number;
+  requiredSampleCount: number;
+  hasSufficientData: boolean;
+}
+
+export interface TrainingWeakness {
+  skillId: TrainingSkillId;
+  severity: 'moderate' | 'high';
+  confidence: 'low' | 'medium' | 'high';
+  observedScorePct: number;
+  thresholdPct: number;
+  evidenceCount: number;
+  explanationAr: string;
+  explanationEn: string;
+}
+
+export interface TrainingRecommendation {
+  id: string;
+  skillId: TrainingSkillId;
+  difficulty: TrainingDifficulty;
+  priority: number;
+  /** True only when derived from real detected player weakness/evidence */
+  isPersonalized: boolean;
+  titleAr: string;
+  titleEn: string;
+  objectiveAr: string;
+  objectiveEn: string;
+  instructionsAr: string;
+  instructionsEn: string;
+  repsTarget: number;
+  suggestedDurationSec: number;
+  successCriteriaAr: string;
+  successCriteriaEn: string;
+  reasonAr: string;
+  reasonEn: string;
+  evidenceSummaryAr: string;
+  evidenceSummaryEn: string;
+}
+
+export interface TrainingExerciseMetrics {
+  hasSufficientData: boolean;
+  primaryScore: number | null;
+  targetAccuracy: number | null;
+  holdingStability: number | null;
+  movementSmoothness: number | null;
+  pathEfficiency: number | null;
+  pinchReliability: number | null;
+  averageRepTimeMs: number | null;
+  repsCompleted: number;
+  repsTarget: number;
+}
+
+export interface TrainingExerciseRun {
+  id: string;
+  skillId: TrainingSkillId;
+  difficulty: TrainingDifficulty;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  trackingSource: ControlMode;
+  completed: boolean;
+  exitedEarly: boolean;
+  repsCompleted: number;
+  repsTarget: number;
+  metrics: TrainingExerciseMetrics;
+  basedOnRecommendationId?: string;
+  feedbackAr: string;
+  feedbackEn: string;
+}
+
+export interface TrainingProfile {
+  dataStatus: TrainingDataStatus;
+  campaignSessionsCount: number;
+  validMotionAttemptsCount: number;
+  grabEventsCount: number;
+  completedTrainingCount: number;
+  skillSnapshots: Record<TrainingSkillId, TrainingEvidenceMetric>;
+  strengths: TrainingSkillId[];
+  weaknesses: TrainingWeakness[];
+  recommendations: TrainingRecommendation[];
+  guidanceAr: string;
+  guidanceEn: string;
+}
+
+export interface TrainingStoreState {
+  version: 1;
+  history: TrainingExerciseRun[];
+}
+

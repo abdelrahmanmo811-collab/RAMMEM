@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BarChart3, BookOpen, Globe, Play, Settings } from 'lucide-react';
+import { BarChart3, BookOpen, Globe, Play, Settings, Target } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n/translations';
 import { MASK_IMAGE_URL, TEMPLE_BACKDROP_URL } from '../services/puzzleService';
 import type { Language } from '../types/game';
@@ -8,6 +8,7 @@ interface MainMenuScreenProps {
   language: Language;
   onToggleLanguage: () => void;
   onStartRestoration: () => void;
+  onOpenTraining: () => void;
   onOpenHowTo: () => void;
   onOpenSettings: () => void;
   onOpenAnalytics: () => void;
@@ -17,6 +18,7 @@ export function MainMenuScreen({
   language,
   onToggleLanguage,
   onStartRestoration,
+  onOpenTraining,
   onOpenHowTo,
   onOpenSettings,
   onOpenAnalytics,
@@ -77,6 +79,15 @@ export function MainMenuScreen({
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               <span>{t.menu.startBtn}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenTraining}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#149A9A]/40 bg-[#1B1712]/90 px-5 py-3.5 text-sm font-semibold text-[#4AE3E3] transition-colors hover:border-[#4AE3E3] hover:bg-[#262018] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Target className="h-4 w-4 text-[#149A9A]" aria-hidden="true" />
+              <span>{t.menu.trainingBtn}</span>
             </button>
 
             <button

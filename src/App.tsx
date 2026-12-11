@@ -8,6 +8,7 @@ import { HowToPlayModal } from './components/HowToPlayModal';
 import { IntroScreen } from './components/IntroScreen';
 import { MainMenuScreen } from './components/MainMenuScreen';
 import { SettingsModal } from './components/SettingsModal';
+import { SmartTrainingScreen } from './components/SmartTrainingScreen';
 import { TopBar } from './components/TopBar';
 import { VictoryScreen } from './components/VictoryScreen';
 import { TRANSLATIONS } from './i18n/translations';
@@ -15,10 +16,13 @@ import { audioService } from './services/audioService';
 import { cameraService } from './services/cameraService';
 import {
   clearAllSessions,
+  clearTrainingHistory,
   loadSessions,
   loadSettings,
+  loadTrainingState,
   saveSessionRecord,
   saveSettings,
+  saveTrainingRun,
 } from './services/storageService';
 import { voiceService } from './services/voiceService';
 import type {
@@ -26,6 +30,7 @@ import type {
   GameSettings,
   ScreenId,
   SessionRecord,
+  TrainingExerciseRun,
 } from './types/game';
 
 export default function App() {
@@ -35,6 +40,9 @@ export default function App() {
     () => loadSettings().preferredControlMode
   );
   const [sessions, setSessions] = useState<SessionRecord[]>(() => loadSessions());
+  const [trainingHistory, setTrainingHistory] = useState<TrainingExerciseRun[]>(
+    () => loadTrainingState().history
+  );
   const [latestVictorySession, setLatestVictorySession] =
     useState<SessionRecord | null>(null);
   const [showHowTo, setShowHowTo] = useState(false);
@@ -60,11 +68,14 @@ export default function App() {
     });
   }, []);
 
-  // Stop webcam when returning to non-camera screens
+  // Stop webcam and audio/speech leaks when navigating across screens
   const navigateTo = useCallback((next: ScreenId) => {
     if (next !== 'calibration' && next !== 'game') {
       cameraService.stopCamera();
       audioService.stopAmbient();
+    }
+    if (next !== 'victory') {
+      voiceService.cancelSpeech();
     }
     setScreen(next);
   }, []);
@@ -83,6 +94,16 @@ export default function App() {
   const handleClearHistory = useCallback(() => {
     clearAllSessions();
     setSessions([]);
+  }, []);
+
+  const handleSaveTrainingRun = useCallback((run: TrainingExerciseRun) => {
+    const updated = saveTrainingRun(run);
+    setTrainingHistory(updated);
+  }, []);
+
+  const handleClearTrainingHistory = useCallback(() => {
+    clearTrainingHistory();
+    setTrainingHistory([]);
   }, []);
 
   const handleStartFromCalibration = useCallback((mode: ControlMode) => {
@@ -107,6 +128,7 @@ export default function App() {
     }
     cameraService.stopCamera();
     audioService.stopAmbient();
+    voiceService.cancelSpeech();
     setScreen('dashboard');
   }, []);
 
@@ -132,6 +154,7 @@ export default function App() {
             language={settings.language}
             onToggleLanguage={handleToggleLanguage}
             onStartRestoration={() => navigateTo('intro')}
+            onOpenTraining={() => navigateTo('training')}
             onOpenHowTo={() => setShowHowTo(true)}
             onOpenSettings={() => setShowSettings(true)}
             onOpenAnalytics={() => navigateTo('dashboard')}
@@ -191,12 +214,36 @@ export default function App() {
           />
         )}
 
+        {screen === 'training' && (
+          <SmartTrainingScreen
+            language={settings.language}
+            settings={settings}
+            controlMode={controlMode}
+            sessions={sessions}
+            trainingHistory={trainingHistory}
+            onChangeControlMode={setControlMode}
+            onToggleSfx={() =>
+              handleUpdateSettings({ sfxEnabled: !settings.sfxEnabled })
+            }
+            onToggleVoice={() =>
+              handleUpdateSettings({ voiceEnabled: !settings.voiceEnabled })
+            }
+            onSaveTrainingRun={handleSaveTrainingRun}
+            onStartNormalGame={() => navigateTo('intro')}
+            onOpenDashboard={() => navigateTo('dashboard')}
+            onBackMenu={() => navigateTo('menu')}
+          />
+        )}
+
         {screen === 'dashboard' && (
           <AnalyticsDashboard
             language={settings.language}
             sessions={sessions}
+            trainingHistory={trainingHistory}
             onPlayNow={() => navigateTo('intro')}
+            onOpenTraining={() => navigateTo('training')}
             onClearHistory={handleClearHistory}
+            onClearTrainingHistory={handleClearTrainingHistory}
             onBackMenu={() => navigateTo('menu')}
           />
         )}

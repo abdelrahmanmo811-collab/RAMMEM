@@ -1,4 +1,10 @@
-import type { DifficultyLevel, Language, PieceId } from '../types/game';
+import type {
+  DifficultyLevel,
+  Language,
+  PieceId,
+  TrainingDifficulty,
+  TrainingSkillId,
+} from '../types/game';
 
 export const PIECE_LABELS: Record<PieceId, { ar: string; en: string }> = {
   forehead: { ar: 'الجبهة والتاج الملكي', en: 'Forehead & Crown' },
@@ -16,6 +22,23 @@ export const DIFFICULTY_LABELS: Record<DifficultyLevel, { ar: string; en: string
   master: { ar: 'حِرَفي متقدم', en: 'Master Restorer' },
 };
 
+export const SKILL_LABELS: Record<TrainingSkillId, { ar: string; en: string }> = {
+  target_accuracy: { ar: 'دقة التوجيه', en: 'Target Accuracy' },
+  holding_stability: { ar: 'ثبات الإمساك', en: 'Holding Stability' },
+  smooth_movement: { ar: 'انسيابية الحركة', en: 'Movement Smoothness' },
+  path_efficiency: { ar: 'كفاءة المسار', en: 'Path Efficiency' },
+  pinch_control: { ar: 'التحكم في الضم', en: 'Pinch Control' },
+};
+
+export const TRAINING_DIFFICULTY_LABELS: Record<
+  TrainingDifficulty,
+  { ar: string; en: string }
+> = {
+  foundational: { ar: 'تأسيسي', en: 'Foundational' },
+  standard: { ar: 'قياسي', en: 'Standard' },
+  focused: { ar: 'دقيق متقدم', en: 'Focused' },
+};
+
 export const TRANSLATIONS: Record<
   Language,
   {
@@ -24,6 +47,7 @@ export const TRANSLATIONS: Record<
     nav: {
       menu: string;
       howToPlay: string;
+      training: string;
       analytics: string;
       settings: string;
       startAction: string;
@@ -35,6 +59,7 @@ export const TRANSLATIONS: Record<
       headline: string;
       subheadline: string;
       startBtn: string;
+      trainingBtn: string;
       howToBtn: string;
       settingsBtn: string;
       analyticsBtn: string;
@@ -243,6 +268,86 @@ export const TRANSLATIONS: Record<
       difficultyDown: string;
       victory: string;
     };
+    training: {
+      title: string;
+      subtitle: string;
+      backMenuBtn: string;
+      openDashboardBtn: string;
+      playNormalBtn: string;
+      inputModeLabel: string;
+      cameraBtn: string;
+      mouseBtn: string;
+      statusNoDataLabel: string;
+      statusInsufficientLabel: string;
+      statusReadyLabel: string;
+      recommendedTitle: string;
+      recommendedSubtitle: string;
+      noRecommendationsDesc: string;
+      allDrillsTitle: string;
+      allDrillsSubtitle: string;
+      freePracticeNotice: string;
+      evidenceLabel: string;
+      samplesProgressLabel: string;
+      insufficientSkillData: string;
+      noSkillData: string;
+      difficultyLabel: string;
+      repsLabel: string;
+      durationLabel: string;
+      startDrillBtn: string;
+      arenaPauseBtn: string;
+      arenaResumeBtn: string;
+      arenaRestartBtn: string;
+      arenaFinishEarlyBtn: string;
+      arenaBackHubBtn: string;
+      arenaPausedTitle: string;
+      arenaPausedDesc: string;
+      arenaProgressLabel: string;
+      arenaModeCamera: string;
+      arenaModeMouse: string;
+      arenaHandReady: string;
+      arenaHandMissing: string;
+      arenaPinchActive: string;
+      arenaBriefMoveToast: string;
+      arenaStayInsideToast: string;
+      arenaHoldSteadyPrompt: string;
+      arenaDropResetToast: string;
+      summaryCompletedLabel: string;
+      summaryExitedEarlyLabel: string;
+      summaryPrimaryScoreLabel: string;
+      summaryRepsLabel: string;
+      summaryAvgTimeLabel: string;
+      summaryComparisonTitle: string;
+      summaryNoPriorRun: string;
+      summaryImprovedBy: string;
+      summaryLowerBy: string;
+      summarySameScore: string;
+      summaryNextRecommendedBtn: string;
+      summaryRetryBtn: string;
+      summaryBackHubBtn: string;
+      dashboardSectionTitle: string;
+      dashboardSectionSubtitle: string;
+      dashboardStateNoData: string;
+      dashboardStateInsufficient: string;
+      dashboardStateReady: string;
+      dashboardCompletedCount: string;
+      dashboardTotalRunsCount: string;
+      dashboardStrengthsLabel: string;
+      dashboardWeaknessesLabel: string;
+      dashboardNoneDetected: string;
+      dashboardChartTitle: string;
+      dashboardChartInsufficient: string;
+      dashboardHistoryTitle: string;
+      dashboardHistoryEmpty: string;
+      dashboardClearHistoryBtn: string;
+      dashboardGoTrainingBtn: string;
+      dashboardNextStepsTitle: string;
+      dashboardDisclaimer: string;
+      sfxLabel: string;
+      muteSfxLabel: string;
+      unmuteSfxLabel: string;
+      muteVoiceLabel: string;
+      unmuteVoiceLabel: string;
+    };
   }
 > = {
   ar: {
@@ -251,6 +356,7 @@ export const TRANSLATIONS: Record<
     nav: {
       menu: 'الرئيسية',
       howToPlay: 'طريقة اللعب',
+      training: 'التدريب الذكي',
       analytics: 'التحليلات',
       settings: 'الإعدادات',
       startAction: 'ابدأ الترميم',
@@ -263,6 +369,7 @@ export const TRANSLATIONS: Record<
       subheadline:
         'اجمع القطع الست المكسورة لقناع الفرعون الذهبي عبر تتبع حركة اليد بالذكاء الاصطناعي في الوقت الحقيقي أو باستخدام الفأرة.',
       startBtn: 'ابدأ الترميم',
+      trainingBtn: 'التدريب الذكي',
       howToBtn: 'طريقة اللعب',
       settingsBtn: 'الإعدادات',
       analyticsBtn: 'لوحة الأداء',
@@ -501,6 +608,95 @@ export const TRANSLATIONS: Record<
       difficultyDown: 'سنزيد من المساعدة البصرية والدقة لتسهيل الترميم.',
       victory: 'مذهل! لقد عاد القناع إلى مجده من جديد!',
     },
+    training: {
+      title: 'مركز التدريب الذكي المخصص',
+      subtitle:
+        'تمارين حركية معزولة تُبنى من بيانات أدائك الفعلية في الترميم دون التأثير على تقدم اللعبة الأساسية.',
+      backMenuBtn: 'العودة للرئيسية',
+      openDashboardBtn: 'سجل تقدم التدريب',
+      playNormalBtn: 'ابدأ جولة ترميم أساسية',
+      inputModeLabel: 'أسلوب التحكم بالتمرين',
+      cameraBtn: 'الكاميرا وتتبع اليد',
+      mouseBtn: 'الفأرة',
+      statusNoDataLabel: 'لا توجد بيانات كافية بعد',
+      statusInsufficientLabel: 'بيانات أولية غير مكتملة للتشخيص',
+      statusReadyLabel: 'تشخيص مبني على بيانات مسجلة',
+      recommendedTitle: 'التوصيات المخصصة لك',
+      recommendedSubtitle:
+        'مُرتّبة حسب الأولوية بناءً على القياسات الفعلية التي رصدها النظام في جلساتك.',
+      noRecommendationsDesc:
+        'لن يختلق النظام نقاط ضعف غير موجودة. أكمل محاولات تركيب كافية في اللعب الأساسي لتظهر التوصيات المخصصة هنا.',
+      allDrillsTitle: 'مختبر المهارات والتمارين التفاعلية',
+      allDrillsSubtitle:
+        'اختر أي مهارة ومستوى صعوبة لخوض تمرين تفاعلي مع قياس فوري للمؤشرات.',
+      freePracticeNotice:
+        'ملاحظة: التمارين أدناه متاحة كممارسة استكشافية حرة، وليست توصية تشخيصية ما لم تتوفر بيانات لعب كافية.',
+      evidenceLabel: 'الأساس القياسي',
+      samplesProgressLabel: 'العينات الصالحة',
+      insufficientSkillData: 'بيانات غير كافية',
+      noSkillData: 'لا توجد بيانات',
+      difficultyLabel: 'مستوى التمرين',
+      repsLabel: 'التكرارات',
+      durationLabel: 'المدة المقدرة',
+      startDrillBtn: 'ابدأ التمرين',
+      arenaPauseBtn: 'إيقاف مؤقت',
+      arenaResumeBtn: 'استئناف',
+      arenaRestartBtn: 'إعادة التمرين',
+      arenaFinishEarlyBtn: 'إنهاء مبكر',
+      arenaBackHubBtn: 'العودة لمركز التدريب',
+      arenaPausedTitle: 'التمرين متوقف مؤقتاً',
+      arenaPausedDesc: 'يمكنك متابعة التمرين أو إعادته أو العودة إلى مركز التدريب بأمان.',
+      arenaProgressLabel: 'التكرار',
+      arenaModeCamera: 'تتبع اليد',
+      arenaModeMouse: 'الفأرة',
+      arenaHandReady: 'تم رصد اليد',
+      arenaHandMissing: 'أظهر يدك للكاميرا',
+      arenaPinchActive: 'ضمّ نشط',
+      arenaBriefMoveToast: 'الحركة قصيرة جداً — اسحب القطعة بتمهّل حتى الهدف.',
+      arenaStayInsideToast: 'اقترب أكثر من الهدف ثم أفلت أو حافظ على الثبات.',
+      arenaHoldSteadyPrompt: 'أبقِ النواة ثابتة داخل الحلقة حتى يكتمل المؤشر...',
+      arenaDropResetToast: 'انقطع الإمساك قبل الوصول — أعد المحاولة من حلقة البداية.',
+      summaryCompletedLabel: 'تمرين مكتمل',
+      summaryExitedEarlyLabel: 'إنهاء مبكر قبل الإتمام',
+      summaryPrimaryScoreLabel: 'النتيجة الأساسية المقاسة',
+      summaryRepsLabel: 'التكرارات المنجزة',
+      summaryAvgTimeLabel: 'متوسط زمن التكرار',
+      summaryComparisonTitle: 'مقارنة مع آخر جلسة تدريب صالحة لنفس المهارة',
+      summaryNoPriorRun:
+        'هذه أول محاولة صالحة مسجلة لهذه المهارة؛ أكمل محاولة أخرى لاحقاً لمقارنة التقدم.',
+      summaryImprovedBy: 'تحسن بمقدار',
+      summaryLowerBy: 'انخفاض بمقدار',
+      summarySameScore: 'ثبات عند نفس النسبة المسجلة سابقاً',
+      summaryNextRecommendedBtn: 'الانتقال للتمرين الموصى به التالي',
+      summaryRetryBtn: 'تكرار نفس التمرين',
+      summaryBackHubBtn: 'العودة إلى مركز التدريب',
+      dashboardSectionTitle: 'تقدم التدريب الذكي وسجل التمارين',
+      dashboardSectionSubtitle:
+        'سجل مستقل لنتائج التمارين المخصصة وتطور المهارات عبر الوقت دون خلطه بإحصائيات الجلسات الأساسية.',
+      dashboardStateNoData: 'لا توجد جلسات تدريب مسجلة بعد',
+      dashboardStateInsufficient: 'تتوفر بيانات جزئية — بعض التمارين أُنهيت مبكراً أو بعينات قصيرة',
+      dashboardStateReady: 'قياسات تدريب صالحة متاحة',
+      dashboardCompletedCount: 'التمارين المكتملة',
+      dashboardTotalRunsCount: 'إجمالي محاولات التدريب',
+      dashboardStrengthsLabel: 'نقاط القوة المرصودة (من اللعب)',
+      dashboardWeaknessesLabel: 'مجالات التركيز المرصودة',
+      dashboardNoneDetected: 'لا يوجد تشخيص مؤكد حتى الآن',
+      dashboardChartTitle: 'تطور نتائج التدريب عبر الجلسات الصالحة',
+      dashboardChartInsufficient:
+        'أكمل تمريناً واحداً على الأقل ببيانات حركة صالحة لعرض منحنى تقدم التدريب.',
+      dashboardHistoryTitle: 'سجل التمارين المنفذة',
+      dashboardHistoryEmpty: 'لم يتم تنفيذ أي تمرين تدريب ذكي حتى الآن.',
+      dashboardClearHistoryBtn: 'مسح سجل التدريب فقط',
+      dashboardGoTrainingBtn: 'فتح مركز التدريب الذكي',
+      dashboardNextStepsTitle: 'الخطوة التالية المقترحة',
+      dashboardDisclaimer:
+        'ملاحظة: نتائج التدريب تعكس فقط التمارين والتفاعلات المسجلة فعلياً ولا تمثل تقييماً طبياً.',
+      sfxLabel: 'المؤثرات',
+      muteSfxLabel: 'كتم المؤثرات الصوتية',
+      unmuteSfxLabel: 'تفعيل المؤثرات الصوتية',
+      muteVoiceLabel: 'كتم السرد الصوتي',
+      unmuteVoiceLabel: 'تفعيل السرد الصوتي',
+    },
   },
   en: {
     brandTitle: 'RAMMEM',
@@ -508,6 +704,7 @@ export const TRANSLATIONS: Record<
     nav: {
       menu: 'Main Menu',
       howToPlay: 'How to Play',
+      training: 'Smart Training',
       analytics: 'Analytics',
       settings: 'Settings',
       startAction: 'Start Restoration',
@@ -520,6 +717,7 @@ export const TRANSLATIONS: Record<
       subheadline:
         'Reassemble the six fractured pieces of the ancient pharaoh funerary mask using real-time AI webcam hand gestures or mouse control.',
       startBtn: 'Start Restoration',
+      trainingBtn: 'Smart Training',
       howToBtn: 'How to Play',
       settingsBtn: 'Settings',
       analyticsBtn: 'Performance Dashboard',
@@ -762,6 +960,95 @@ export const TRANSLATIONS: Record<
       difficultyDown:
         'Increasing visual guidance and tolerance to support your restoration.',
       victory: 'Magnificent! The mask has returned to its glory once again!',
+    },
+    training: {
+      title: 'Personalized Smart Training',
+      subtitle:
+        'Focused movement drills grounded in your recorded restoration telemetry, isolated from normal campaign progress.',
+      backMenuBtn: 'Back to Main Menu',
+      openDashboardBtn: 'Training Progress Log',
+      playNormalBtn: 'Start Normal Restoration',
+      inputModeLabel: 'Training Input Mode',
+      cameraBtn: 'Webcam Hand Tracking',
+      mouseBtn: 'Mouse Control',
+      statusNoDataLabel: 'No recorded data yet',
+      statusInsufficientLabel: 'Insufficient data for diagnosis',
+      statusReadyLabel: 'Evidence-based diagnosis active',
+      recommendedTitle: 'Recommended for You',
+      recommendedSubtitle:
+        'Prioritized drills derived directly from weaknesses observed in your recorded gameplay.',
+      noRecommendationsDesc:
+        'No weaknesses are diagnosed until sufficient real gameplay attempts are recorded. Complete normal restoration attempts first to unlock personalized recommendations.',
+      allDrillsTitle: 'Skill Drills & Interactive Practice',
+      allDrillsSubtitle:
+        'Select any movement skill and difficulty tier to run a live interactive exercise with real metrics.',
+      freePracticeNotice:
+        'Note: Drills below are available as unguided practice and are not personalized diagnoses without sufficient gameplay telemetry.',
+      evidenceLabel: 'Measured Baseline',
+      samplesProgressLabel: 'Valid Samples',
+      insufficientSkillData: 'Insufficient data',
+      noSkillData: 'No data',
+      difficultyLabel: 'Drill Tier',
+      repsLabel: 'Target Reps',
+      durationLabel: 'Est. Duration',
+      startDrillBtn: 'Start Drill',
+      arenaPauseBtn: 'Pause',
+      arenaResumeBtn: 'Resume',
+      arenaRestartBtn: 'Restart Drill',
+      arenaFinishEarlyBtn: 'End Early',
+      arenaBackHubBtn: 'Back to Training Hub',
+      arenaPausedTitle: 'Training Drill Paused',
+      arenaPausedDesc: 'Resume your current drill, restart fresh, or return safely to the training hub.',
+      arenaProgressLabel: 'Rep',
+      arenaModeCamera: 'Hand Tracking',
+      arenaModeMouse: 'Mouse',
+      arenaHandReady: 'Hand tracked',
+      arenaHandMissing: 'Show hand clearly',
+      arenaPinchActive: 'Pinch active',
+      arenaBriefMoveToast: 'Movement was too brief — drag steadily toward the target zone.',
+      arenaStayInsideToast: 'Guide closer to the target zone before releasing.',
+      arenaHoldSteadyPrompt: 'Hold steady inside the stabilization ring until the meter fills...',
+      arenaDropResetToast: 'Hold released early — start again from the capture ring.',
+      summaryCompletedLabel: 'Exercise Completed',
+      summaryExitedEarlyLabel: 'Ended Early',
+      summaryPrimaryScoreLabel: 'Measured Skill Score',
+      summaryRepsLabel: 'Reps Completed',
+      summaryAvgTimeLabel: 'Avg. Rep Time',
+      summaryComparisonTitle: 'Comparison vs. Previous Valid Run',
+      summaryNoPriorRun:
+        'First valid baseline recorded for this skill — complete another run later to measure change.',
+      summaryImprovedBy: 'Higher by',
+      summaryLowerBy: 'Lower by',
+      summarySameScore: 'Matched previous recorded score',
+      summaryNextRecommendedBtn: 'Next Recommended Drill',
+      summaryRetryBtn: 'Repeat Drill',
+      summaryBackHubBtn: 'Back to Training Hub',
+      dashboardSectionTitle: 'Smart Training Progress & Exercise Log',
+      dashboardSectionSubtitle:
+        'Dedicated history of completed skill drills and training trends over time, tracked separately from campaign sessions.',
+      dashboardStateNoData: 'No training exercises recorded yet',
+      dashboardStateInsufficient: 'Partial data — some runs ended early or had brief movement samples',
+      dashboardStateReady: 'Valid training measurements available',
+      dashboardCompletedCount: 'Completed Drills',
+      dashboardTotalRunsCount: 'Total Training Runs',
+      dashboardStrengthsLabel: 'Observed Strengths (Gameplay)',
+      dashboardWeaknessesLabel: 'Detected Focus Areas',
+      dashboardNoneDetected: 'None confirmed yet',
+      dashboardChartTitle: 'Training Skill Score Over Time',
+      dashboardChartInsufficient:
+        'Complete at least one training drill with valid motion samples to plot training progression.',
+      dashboardHistoryTitle: 'Recorded Training Runs',
+      dashboardHistoryEmpty: 'No Smart Training runs have been saved yet.',
+      dashboardClearHistoryBtn: 'Clear Training History Only',
+      dashboardGoTrainingBtn: 'Open Smart Training',
+      dashboardNextStepsTitle: 'Recommended Next Steps',
+      dashboardDisclaimer:
+        'Note: Training metrics summarize actual recorded interactions and do not constitute clinical assessment.',
+      sfxLabel: 'SFX',
+      muteSfxLabel: 'Mute sound effects',
+      unmuteSfxLabel: 'Unmute sound effects',
+      muteVoiceLabel: 'Mute voice narration',
+      unmuteVoiceLabel: 'Unmute voice narration',
     },
   },
 };

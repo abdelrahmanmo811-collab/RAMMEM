@@ -14,8 +14,15 @@ import {
 } from 'chart.js';
 import { Play, Trash2 } from 'lucide-react';
 import { DIFFICULTY_LABELS, PIECE_LABELS, TRANSLATIONS } from '../i18n/translations';
-import type { AttemptRecord, DifficultyLevel, Language, SessionRecord } from '../types/game';
+import type {
+  AttemptRecord,
+  DifficultyLevel,
+  Language,
+  SessionRecord,
+  TrainingExerciseRun,
+} from '../types/game';
 import { MovementReplayPanel } from './MovementReplayPanel';
+import { TrainingProgressSection } from './TrainingProgressSection';
 
 Chart.register(
   LineController,
@@ -33,8 +40,11 @@ Chart.register(
 interface AnalyticsDashboardProps {
   language: Language;
   sessions: SessionRecord[];
+  trainingHistory: TrainingExerciseRun[];
   onPlayNow: () => void;
+  onOpenTraining: () => void;
   onClearHistory: () => void;
+  onClearTrainingHistory: () => void;
   onBackMenu: () => void;
 }
 
@@ -56,8 +66,11 @@ function avgPercentNullable(values: Array<number | null | undefined>): number | 
 export function AnalyticsDashboard({
   language,
   sessions,
+  trainingHistory,
   onPlayNow,
+  onOpenTraining,
   onClearHistory,
+  onClearTrainingHistory,
   onBackMenu,
 }: AnalyticsDashboardProps) {
   const t = TRANSLATIONS[language];
@@ -376,8 +389,8 @@ export function AnalyticsDashboard({
 
   if (sessions.length === 0 || !selectedSession || !motionSummary) {
     return (
-      <section className="mx-auto flex min-h-[calc(100vh-80px)] max-w-4xl items-center px-6 py-12">
-        <div className="w-full rounded-2xl border border-[#D4AF37]/25 bg-[#12100D] p-10 text-center">
+      <section className="mx-auto max-w-6xl px-6 py-12">
+        <div className="mx-auto w-full max-w-4xl rounded-2xl border border-[#D4AF37]/25 bg-[#12100D] p-10 text-center">
           <h1 className="font-display text-3xl font-bold text-[#E8C96A]">
             {t.dashboard.emptyTitle}
           </h1>
@@ -395,6 +408,13 @@ export function AnalyticsDashboard({
             </button>
             <button
               type="button"
+              onClick={onOpenTraining}
+              className="rounded-lg border border-[#149A9A]/40 bg-[#149A9A]/15 px-5 py-3 text-sm font-semibold text-[#4AE3E3] hover:bg-[#149A9A]/25 cursor-pointer"
+            >
+              {t.training.dashboardGoTrainingBtn}
+            </button>
+            <button
+              type="button"
               onClick={onBackMenu}
               className="rounded-lg border border-[#D4AF37]/25 px-5 py-3 text-sm font-medium text-[#EDE3CE] hover:bg-[#1B1712] cursor-pointer"
             >
@@ -403,6 +423,14 @@ export function AnalyticsDashboard({
           </div>
           <p className="mt-6 text-xs text-[#A89B82]">{t.dashboard.disclaimer}</p>
         </div>
+
+        <TrainingProgressSection
+          language={language}
+          sessions={sessions}
+          trainingHistory={trainingHistory}
+          onOpenTraining={onOpenTraining}
+          onClearTrainingHistory={onClearTrainingHistory}
+        />
       </section>
     );
   }
@@ -708,6 +736,15 @@ export function AnalyticsDashboard({
           </ul>
         )}
       </div>
+
+      {/* Phase 3: Isolated Smart Training Progress & Exercise History */}
+      <TrainingProgressSection
+        language={language}
+        sessions={sessions}
+        trainingHistory={trainingHistory}
+        onOpenTraining={onOpenTraining}
+        onClearTrainingHistory={onClearTrainingHistory}
+      />
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[#D4AF37]/15 pt-4 text-xs text-[#A89B82]">
         <p>{t.dashboard.disclaimer}</p>

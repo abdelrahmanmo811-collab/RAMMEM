@@ -136,6 +136,9 @@ export function GameScreen({
   controlModeRef.current = controlMode;
 
   const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+  const activePointerIdRef = useRef<number | null>(null);
   const [handDetected, setHandDetected] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
   const handDetectedRef = useRef(false);
@@ -158,10 +161,48 @@ export function GameScreen({
   const toastTimerRef = useRef<number | null>(null);
   const victoryTimerRef = useRef<number | null>(null);
 
+  const releasePointerCaptureSafe = useCallback(() => {
+    const canvas = canvasRef.current;
+    const pointerId = activePointerIdRef.current;
+    activePointerIdRef.current = null;
+    if (canvas && pointerId !== null) {
+      try {
+        if (canvas.hasPointerCapture(pointerId)) {
+          canvas.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if pointer already released or unmounted
+      }
+    }
+  }, []);
+
+  const cancelActiveDrag = useCallback(() => {
+    releasePointerCaptureSafe();
+    const activeDrag = dragRef.current;
+    if (activeDrag) {
+      const orphaned = piecesRef.current.find((p) => p.id === activeDrag.pieceId);
+      if (orphaned && !orphaned.placed) {
+        orphaned.x = activeDrag.startX;
+        orphaned.y = activeDrag.startY;
+        orphaned.rotationDeg = activeDrag.initialPieceRotation;
+      }
+      dragRef.current = null;
+    }
+    setActivePieceLabel(null);
+    lastGestureRef.current = 'idle';
+  }, [releasePointerCaptureSafe]);
+
+  useEffect(() => {
+    if (paused) {
+      cancelActiveDrag();
+    }
+  }, [paused, cancelActiveDrag]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      cancelActiveDrag();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
@@ -171,7 +212,7 @@ export function GameScreen({
         victoryTimerRef.current = null;
       }
     };
-  }, []);
+  }, [cancelActiveDrag]);
 
   const showToast = useCallback(
     (text: string, tone: 'success' | 'error' | 'info') => {
@@ -267,6 +308,7 @@ export function GameScreen({
       window.clearTimeout(victoryTimerRef.current);
       victoryTimerRef.current = null;
     }
+    releasePointerCaptureSafe();
     sessionIdRef.current = `sess_${Date.now()}`;
     sessionStartRef.current = Date.now();
     aiEngineRef.current.reset('balanced');
@@ -276,6 +318,8 @@ export function GameScreen({
     setAttemptsCount(0);
     setAccuracyPct(100);
     setPaused(false);
+    setActivePieceLabel(null);
+    lastGestureRef.current = 'idle';
     dragRef.current = null;
     particlesRef.current = [];
     snapFlashRef.current = {};
@@ -290,7 +334,12 @@ export function GameScreen({
 
     audioService.startAmbient();
     voiceService.speak(t.speech.gameStart, language);
-  }, [language, settings.wristRotationEnabled, t.speech.gameStart]);
+  }, [
+    language,
+    releasePointerCaptureSafe,
+    settings.wristRotationEnabled,
+    t.speech.gameStart,
+  ]);
 
   // Load pharaoh mask artwork & slice 6 sprites once
   useEffect(() => {
@@ -1175,14 +1224,36 @@ export function GameScreen({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (controlModeRef.current !== 'mouse' || paused) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (
+      controlModeRef.current !== 'mouse' ||
+      pausedRef.current ||
+      dragRef.current ||
+      activePointerIdRef.current !== null
+    ) {
+      return;
+    }
     const pt = mapMouseToLogical(e.clientX, e.clientY);
     pointerPosRef.current = pt;
-    e.currentTarget.setPointerCapture(e.pointerId);
     attemptGrabAt(pt.x, pt.y, 0, 'mouse');
+    if (dragRef.current) {
+      activePointerIdRef.current = e.pointerId;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic pointer capture edge cases
+      }
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pausedRef.current) return;
+    if (
+      activePointerIdRef.current !== null &&
+      e.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
     const pt = mapMouseToLogical(e.clientX, e.clientY);
     pointerPosRef.current = pt;
     if (controlModeRef.current === 'mouse' && dragRef.current) {
@@ -1190,9 +1261,41 @@ export function GameScreen({
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (
+      activePointerIdRef.current !== null &&
+      e.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
+    releasePointerCaptureSafe();
+    if (pausedRef.current) {
+      cancelActiveDrag();
+      return;
+    }
     if (controlModeRef.current === 'mouse' && dragRef.current) {
       releaseHeldPiece();
+    }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (
+      activePointerIdRef.current !== null &&
+      e.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
+    cancelActiveDrag();
+  };
+
+  const handleLostPointerCapture = (
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
+    if (
+      activePointerIdRef.current !== null &&
+      e.pointerId === activePointerIdRef.current
+    ) {
+      cancelActiveDrag();
     }
   };
 
@@ -1211,6 +1314,7 @@ export function GameScreen({
   };
 
   const handleFinishNow = () => {
+    cancelActiveDrag();
     if (victoryTimerRef.current !== null) {
       window.clearTimeout(victoryTimerRef.current);
       victoryTimerRef.current = null;
@@ -1381,7 +1485,8 @@ export function GameScreen({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          onLostPointerCapture={handleLostPointerCapture}
           onWheel={handleWheel}
           className="block aspect-[1120/680] w-full touch-none select-none cursor-grab active:cursor-grabbing"
         />

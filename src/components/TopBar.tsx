@@ -58,7 +58,7 @@ export function TopBar({
         {/* Zone 2: Clean single-line desktop navigation links */}
         <nav
           aria-label="Primary"
-          className="hidden md:flex items-center gap-7 text-sm font-medium text-[#A89B82]"
+          className="hidden md:flex items-center gap-5 lg:gap-7 text-sm font-medium text-[#A89B82]"
         >
           <button
             type="button"
@@ -70,6 +70,17 @@ export function TopBar({
             }`}
           >
             {t.nav.menu}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('training')}
+            className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+              activeScreen === 'training'
+                ? 'border-[#149A9A] text-[#4AE3E3]'
+                : 'border-transparent hover:text-[#EDE3CE]'
+            }`}
+          >
+            {t.nav.training}
           </button>
           <button
             type="button"
@@ -150,6 +161,17 @@ export function TopBar({
             </button>
             <button
               type="button"
+              onClick={() => handleMobileAction(() => onNavigate('training'))}
+              className={`rounded-lg border px-3 py-2.5 text-start transition-colors cursor-pointer ${
+                activeScreen === 'training'
+                  ? 'border-[#149A9A] bg-[#149A9A]/15 text-[#4AE3E3]'
+                  : 'border-[#D4AF37]/20 bg-[#12100D] text-[#EDE3CE] hover:bg-[#1B1712]'
+              }`}
+            >
+              {t.nav.training}
+            </button>
+            <button
+              type="button"
               onClick={() => handleMobileAction(onOpenHowTo)}
               className="rounded-lg border border-[#D4AF37]/20 bg-[#12100D] px-3 py-2.5 text-start text-[#EDE3CE] transition-colors hover:bg-[#1B1712] cursor-pointer"
             >
@@ -169,7 +191,7 @@ export function TopBar({
             <button
               type="button"
               onClick={() => handleMobileAction(onOpenSettings)}
-              className="rounded-lg border border-[#D4AF37]/20 bg-[#12100D] px-3 py-2.5 text-start text-[#EDE3CE] transition-colors hover:bg-[#1B1712] cursor-pointer"
+              className="col-span-2 rounded-lg border border-[#D4AF37]/20 bg-[#12100D] px-3 py-2.5 text-start text-[#EDE3CE] transition-colors hover:bg-[#1B1712] cursor-pointer"
             >
               {t.nav.settings}
             </button>
