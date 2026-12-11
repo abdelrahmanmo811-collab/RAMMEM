@@ -27,6 +27,8 @@ export const TRANSLATIONS: Record<
       analytics: string;
       settings: string;
       startAction: string;
+      mobileMenuOpenLabel: string;
+      mobileMenuCloseLabel: string;
     };
     menu: {
       kicker: string;
@@ -252,6 +254,8 @@ export const TRANSLATIONS: Record<
       analytics: 'التحليلات',
       settings: 'الإعدادات',
       startAction: 'ابدأ الترميم',
+      mobileMenuOpenLabel: 'فتح قائمة التنقل',
+      mobileMenuCloseLabel: 'إغلاق قائمة التنقل',
     },
     menu: {
       kicker: 'تجربة ترميم تراثية تفاعلية بتتبع اليد',
@@ -507,6 +511,8 @@ export const TRANSLATIONS: Record<
       analytics: 'Analytics',
       settings: 'Settings',
       startAction: 'Start Restoration',
+      mobileMenuOpenLabel: 'Open navigation menu',
+      mobileMenuCloseLabel: 'Close navigation menu',
     },
     menu: {
       kicker: 'Interactive Heritage Restoration via Hand Tracking',

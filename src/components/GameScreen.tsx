@@ -24,6 +24,7 @@ import {
   buildPieceSprites,
   createInitialPieces,
   hitTestPiece,
+  isPointInsidePieceHole,
   LOGICAL_CANVAS_HEIGHT,
   LOGICAL_CANVAS_WIDTH,
   MASK_FRAME,
@@ -137,6 +138,8 @@ export function GameScreen({
   const [paused, setPaused] = useState(false);
   const [handDetected, setHandDetected] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
+  const handDetectedRef = useRef(false);
+  const isPinchingRef = useRef(false);
   const [completedCount, setCompletedCount] = useState(0);
   const [attemptsCount, setAttemptsCount] = useState(0);
   const [accuracyPct, setAccuracyPct] = useState(100);
@@ -333,6 +336,8 @@ export function GameScreen({
     lastGestureRef.current = 'idle';
 
     if (controlMode !== 'camera') {
+      handDetectedRef.current = false;
+      isPinchingRef.current = false;
       setHandDetected(false);
       setIsPinching(false);
       return;
@@ -380,6 +385,8 @@ export function GameScreen({
       }
       setActivePieceLabel(null);
       lastGestureRef.current = 'idle';
+      handDetectedRef.current = false;
+      isPinchingRef.current = false;
       setHandDetected(false);
       setIsPinching(false);
 
@@ -531,7 +538,11 @@ export function GameScreen({
       for (let i = piecesRef.current.length - 1; i >= 0; i -= 1) {
         const piece = piecesRef.current[i];
         const sprite = spritesRef.current[piece.id];
-        if (!sprite) continue;
+        if (!sprite || piece.placed) continue;
+        // Preserve interior hole exclusion: do not allow halo fallback to grab across a cutout hole
+        if (isPointInsidePieceHole(piece, sprite, cx, cy, params.pieceScale)) {
+          continue;
+        }
         const nearHit = offsets.some(([ox, oy]) =>
           hitTestPiece(piece, sprite, cx + ox, cy + oy, params.pieceScale)
         );
@@ -799,6 +810,7 @@ export function GameScreen({
   // Main 60fps HTML5 Canvas render & MediaPipe tracking loop
   useEffect(() => {
     let rafId = 0;
+    let loopCancelled = false;
 
     const drawMiniLandmarks = (snap: TrackingSnapshot) => {
       const miniCanvas = miniOverlayRef.current;
@@ -829,6 +841,8 @@ export function GameScreen({
     };
 
     const renderFrame = (now: number) => {
+      if (loopCancelled) return;
+
       // 1. Update camera tracking if active
       if (controlMode === 'camera' && !paused) {
         const video = miniVideoRef.current;
@@ -839,8 +853,15 @@ export function GameScreen({
               frame.landmarks,
               frame.handedness
             );
-            setHandDetected(snap.handDetected);
-            setIsPinching(snap.gesture === 'pinching');
+            const nextPinching = snap.gesture === 'pinching';
+            if (handDetectedRef.current !== snap.handDetected) {
+              handDetectedRef.current = snap.handDetected;
+              setHandDetected(snap.handDetected);
+            }
+            if (isPinchingRef.current !== nextPinching) {
+              isPinchingRef.current = nextPinching;
+              setIsPinching(nextPinching);
+            }
             drawMiniLandmarks(snap);
 
             if (snap.handDetected) {
@@ -1103,36 +1124,40 @@ export function GameScreen({
             }
           }
 
-          // Render custom interaction cursor (for camera hand tracking or visual clarity)
-          if (controlMode === 'camera' && handDetected) {
+          // Render custom interaction cursor (read latest refs without tearing down rAF)
+          if (controlMode === 'camera' && handDetectedRef.current) {
             const curX = pointerPosRef.current.x;
             const curY = pointerPosRef.current.y;
+            const pinchingNow = isPinchingRef.current;
             ctx.save();
             ctx.beginPath();
-            ctx.arc(curX, curY, isPinching ? 12 : 18, 0, Math.PI * 2);
-            ctx.strokeStyle = isPinching ? '#4AE3E3' : '#E8C96A';
+            ctx.arc(curX, curY, pinchingNow ? 12 : 18, 0, Math.PI * 2);
+            ctx.strokeStyle = pinchingNow ? '#4AE3E3' : '#E8C96A';
             ctx.lineWidth = 2.5;
             ctx.stroke();
 
             ctx.beginPath();
-            ctx.arc(curX, curY, isPinching ? 5 : 3.5, 0, Math.PI * 2);
-            ctx.fillStyle = isPinching ? '#149A9A' : '#F6E2A5';
+            ctx.arc(curX, curY, pinchingNow ? 5 : 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = pinchingNow ? '#149A9A' : '#F6E2A5';
             ctx.fill();
             ctx.restore();
           }
         }
       }
 
-      rafId = requestAnimationFrame(renderFrame);
+      if (!loopCancelled) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
     };
 
     rafId = requestAnimationFrame(renderFrame);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      loopCancelled = true;
+      cancelAnimationFrame(rafId);
+    };
   }, [
     attemptGrabAt,
     controlMode,
-    handDetected,
-    isPinching,
     paused,
     releaseHeldPiece,
     updateHeldPiece,

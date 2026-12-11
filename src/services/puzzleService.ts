@@ -376,6 +376,56 @@ export function pointInPolygon(px: number, py: number, poly: Point2D[]): boolean
   return inside;
 }
 
+export function toLocalPieceCoords(
+  piece: PuzzlePieceState,
+  canvasX: number,
+  canvasY: number,
+  pieceScale = 1
+): Point2D {
+  const safeScale = Math.max(0.01, pieceScale);
+  const dx = (canvasX - piece.x) / safeScale;
+  const dy = (canvasY - piece.y) / safeScale;
+  const rad = (-piece.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: dx * cos - dy * sin,
+    y: dx * sin + dy * cos,
+  };
+}
+
+export function toCanvasPieceCoords(
+  piece: PuzzlePieceState,
+  localX: number,
+  localY: number,
+  pieceScale = 1
+): Point2D {
+  const rad = (piece.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: piece.x + (localX * cos - localY * sin) * pieceScale,
+    y: piece.y + (localX * sin + localY * cos) * pieceScale,
+  };
+}
+
+export function isPointInsidePieceHole(
+  piece: PuzzlePieceState,
+  sprite: PieceSpriteAsset,
+  canvasX: number,
+  canvasY: number,
+  pieceScale = 1
+): boolean {
+  if (sprite.localHoles.length === 0) return false;
+  const local = toLocalPieceCoords(piece, canvasX, canvasY, pieceScale);
+  for (const hole of sprite.localHoles) {
+    if (pointInPolygon(local.x, local.y, hole)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hitTestPiece(
   piece: PuzzlePieceState,
   sprite: PieceSpriteAsset,
@@ -384,23 +434,71 @@ export function hitTestPiece(
   pieceScale = 1
 ): boolean {
   if (piece.placed) return false;
-  const dx = (canvasX - piece.x) / pieceScale;
-  const dy = (canvasY - piece.y) / pieceScale;
-  const rad = (-piece.rotationDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const localX = dx * cos - dy * sin;
-  const localY = dx * sin + dy * cos;
+  const local = toLocalPieceCoords(piece, canvasX, canvasY, pieceScale);
 
-  if (!pointInPolygon(localX, localY, sprite.localOuter)) {
+  if (!pointInPolygon(local.x, local.y, sprite.localOuter)) {
     return false;
   }
   for (const hole of sprite.localHoles) {
-    if (pointInPolygon(localX, localY, hole)) {
+    if (pointInPolygon(local.x, local.y, hole)) {
       return false;
     }
   }
   return true;
+}
+
+/**
+ * Returns verified pickup/grab anchor coordinates strictly inside solid visible regions
+ * of a piece (handling pieces like `cheeks` whose geometric center sits inside the nose cutout).
+ */
+export function getPieceSolidGrabAnchors(
+  piece: PuzzlePieceState,
+  sprite: PieceSpriteAsset,
+  pieceScale = 1
+): Point2D[] {
+  const candidates: Point2D[] =
+    piece.id === 'cheeks'
+      ? [
+          // Left visible cheek/wing center, right visible cheek/wing center,
+          // and lower solid cheek pads under each eye socket
+          toCanvasPieceCoords(piece, -118, 8, pieceScale),
+          toCanvasPieceCoords(piece, 118, 8, pieceScale),
+          toCanvasPieceCoords(piece, -52, 22, pieceScale),
+          toCanvasPieceCoords(piece, 52, 22, pieceScale),
+        ]
+      : [{ x: piece.x, y: piece.y }];
+
+  const valid = candidates.filter((pt) =>
+    hitTestPiece(piece, sprite, pt.x, pt.y, pieceScale)
+  );
+  if (valid.length > 0) return valid;
+
+  // Fallback scan over piece outer bounding box only if rotated/edge-case misses presets
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const v of sprite.localOuter) {
+    minX = Math.min(minX, v.x);
+    maxX = Math.max(maxX, v.x);
+    minY = Math.min(minY, v.y);
+    maxY = Math.max(maxY, v.y);
+  }
+  for (let gx = 0.2; gx <= 0.8; gx += 0.2) {
+    for (let gy = 0.2; gy <= 0.8; gy += 0.2) {
+      const cand = toCanvasPieceCoords(
+        piece,
+        minX + (maxX - minX) * gx,
+        minY + (maxY - minY) * gy,
+        pieceScale
+      );
+      if (hitTestPiece(piece, sprite, cand.x, cand.y, pieceScale)) {
+        return [cand];
+      }
+    }
+  }
+
+  return [];
 }
 
 export function normalizeAngleDiff(a: number, b: number): number {
