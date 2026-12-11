@@ -20,7 +20,12 @@ import {
 } from '../i18n/translations';
 import { audioService } from '../services/audioService';
 import { cameraService } from '../services/cameraService';
-import { GestureRecognizer, HAND_CONNECTIONS } from '../services/gestureService';
+import {
+  isFullHandGesturesEnabled,
+  onFullHandFlagChange,
+} from '../services/fullHandFeatureFlags';
+import { GestureModeAdapter } from '../services/gestureModeAdapter';
+import { HAND_CONNECTIONS } from '../services/gestureService';
 import { handTrackingService } from '../services/handTrackingService';
 import { analyzeAttemptMotion, clamp01 } from '../services/motionIntelligenceService';
 import {
@@ -215,8 +220,8 @@ export function SmartTrainingScreen({
   const controlModeRef = useRef<ControlMode>(controlMode);
   controlModeRef.current = controlMode;
 
-  const gestureRef = useRef(new GestureRecognizer());
-  const lastGestureRef = useRef<'idle' | 'pinching'>('idle');
+  const gestureRef = useRef(new GestureModeAdapter());
+  const gestureModeUsedRef = useRef<'legacy_pinch' | 'full_hand'>('legacy_pinch');
   const pointerPosRef = useRef<Point2D>({ x: TRAIN_W / 2, y: TRAIN_H / 2 });
 
   // Active rep mutable simulation refs
@@ -260,18 +265,28 @@ export function SmartTrainingScreen({
     tokenPosRef.current = { ...repGeoRef.current.start };
     samplesRef.current = [];
     holdInZoneMsRef.current = 0;
-    lastGestureRef.current = 'idle';
   }, [releasePointerCaptureSafe]);
 
   useEffect(() => {
     if (paused) {
+      gestureRef.current.reset();
       cancelActiveDrag();
     }
   }, [paused, cancelActiveDrag]);
 
   useEffect(() => {
+    gestureRef.current.reset();
     cancelActiveDrag();
   }, [controlMode, cancelActiveDrag]);
+
+  useEffect(() => {
+    gestureRef.current.refreshCalibration();
+    return onFullHandFlagChange(() => {
+      gestureRef.current.reset();
+      gestureRef.current.refreshCalibration();
+      cancelActiveDrag();
+    });
+  }, [cancelActiveDrag]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -342,6 +357,11 @@ export function SmartTrainingScreen({
       setPaused(false);
       setCameraBanner(false);
       setArenaToast(null);
+      gestureRef.current.reset();
+      gestureRef.current.refreshCalibration();
+      gestureModeUsedRef.current = isFullHandGesturesEnabled()
+        ? 'full_hand'
+        : 'legacy_pinch';
       loadRep(skillId, difficulty, 0);
       setViewMode('arena');
       if (settings.voiceEnabled) {
@@ -388,7 +408,12 @@ export function SmartTrainingScreen({
         exitedEarly,
         repsCompleted: repsDone,
         repsTarget: repsTargetRef.current,
-        metrics: aggregated,
+        metrics: {
+          ...aggregated,
+          ...(controlModeRef.current === 'camera'
+            ? { gestureModeUsed: gestureModeUsedRef.current }
+            : {}),
+        },
         basedOnRecommendationId: activeRecId,
         feedbackAr: fb.ar,
         feedbackEn: fb.en,
@@ -469,7 +494,7 @@ export function SmartTrainingScreen({
       tokenPosRef.current = { ...repGeoRef.current.start };
       samplesRef.current = [];
       holdInZoneMsRef.current = 0;
-      lastGestureRef.current = 'idle';
+      gestureRef.current.reset();
       handDetectedRef.current = false;
       isPinchingRef.current = false;
       setHandDetected(false);
@@ -780,10 +805,18 @@ export function SmartTrainingScreen({
         if (video && video.readyState >= 2) {
           const frame = handTrackingService.detectFrame(video);
           if (frame) {
-            const snap = gestureRef.current.process(
-              frame.landmarks,
-              frame.handedness
-            );
+            const adapted = gestureRef.current.processFrame(frame, {
+              canGrabAtCursor:
+                selectedSkill === 'pinch_control'
+                  ? true
+                  : (cursorNorm) =>
+                      Math.hypot(
+                        cursorNorm.x * TRAIN_W - tokenPosRef.current.x,
+                        cursorNorm.y * TRAIN_H - tokenPosRef.current.y
+                      ) <= 46,
+            });
+            gestureModeUsedRef.current = adapted.mode;
+            const snap = adapted.snapshot;
             const nextPinching = snap.gesture === 'pinching';
             if (handDetectedRef.current !== snap.handDetected) {
               handDetectedRef.current = snap.handDetected;
@@ -795,28 +828,22 @@ export function SmartTrainingScreen({
             }
             drawMiniLandmarks(snap);
 
+            const cx = snap.cursor.x * TRAIN_W;
+            const cy = snap.cursor.y * TRAIN_H;
             if (snap.handDetected) {
-              const cx = snap.cursor.x * TRAIN_W;
-              const cy = snap.cursor.y * TRAIN_H;
               pointerPosRef.current = { x: cx, y: cy };
+            }
 
-              if (
-                lastGestureRef.current === 'idle' &&
-                snap.gesture === 'pinching'
-              ) {
-                handleGrabAttempt(cx, cy, 'camera');
-              } else if (snap.gesture === 'pinching' && isDraggingRef.current) {
-                handleDragMove(cx, cy, dtMs);
-              } else if (
-                lastGestureRef.current === 'pinching' &&
-                snap.gesture === 'idle'
-              ) {
-                handleRelease();
-              }
-              lastGestureRef.current = snap.gesture;
-            } else if (lastGestureRef.current === 'pinching' && snap.gesture === 'idle') {
+            if (adapted.action === 'grab' && snap.handDetected) {
+              handleGrabAttempt(cx, cy, 'camera');
+            } else if (adapted.action === 'hold' && isDraggingRef.current && snap.handDetected) {
+              handleDragMove(cx, cy, dtMs);
+            } else if (adapted.action === 'freeze') {
+              // Brief tracking gap / occlusion: hold token steady without dropping
+            } else if (adapted.action === 'cancel') {
+              cancelActiveDrag();
+            } else if (adapted.action === 'release') {
               handleRelease();
-              lastGestureRef.current = 'idle';
             }
           }
         }
@@ -1021,7 +1048,7 @@ export function SmartTrainingScreen({
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [handleDragMove, handleGrabAttempt, handleRelease, selectedSkill, viewMode]);
+  }, [cancelActiveDrag, handleDragMove, handleGrabAttempt, handleRelease, selectedSkill, viewMode]);
 
   const toCanvasPoint = (e: { clientX: number; clientY: number }): Point2D => {
     const canvas = canvasRef.current;

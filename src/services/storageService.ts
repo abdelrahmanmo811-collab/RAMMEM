@@ -187,6 +187,9 @@ function normalizeTrainingRun(raw: unknown): TrainingExerciseRun | null {
         typeof m.repsTarget === 'number' && Number.isFinite(m.repsTarget)
           ? Math.max(1, m.repsTarget)
           : 1,
+      ...(m.gestureModeUsed === 'legacy_pinch' || m.gestureModeUsed === 'full_hand'
+        ? { gestureModeUsed: m.gestureModeUsed }
+        : {}),
     },
     basedOnRecommendationId:
       typeof r.basedOnRecommendationId === 'string'

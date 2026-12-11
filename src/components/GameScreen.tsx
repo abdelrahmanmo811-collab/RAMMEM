@@ -15,10 +15,9 @@ import { DIFFICULTY_LABELS, PIECE_LABELS, TRANSLATIONS } from '../i18n/translati
 import { AdaptiveAIEngine } from '../services/adaptiveAIService';
 import { audioService } from '../services/audioService';
 import { cameraService } from '../services/cameraService';
-import {
-  GestureRecognizer,
-  HAND_CONNECTIONS,
-} from '../services/gestureService';
+import { HAND_CONNECTIONS } from '../services/gestureService';
+import { onFullHandFlagChange } from '../services/fullHandFeatureFlags';
+import { GestureModeAdapter } from '../services/gestureModeAdapter';
 import { handTrackingService } from '../services/handTrackingService';
 import {
   buildPieceSprites,
@@ -123,8 +122,7 @@ export function GameScreen({
   const particlesRef = useRef<GoldParticle[]>([]);
   const dragRef = useRef<DragTracker | null>(null);
   const aiEngineRef = useRef(new AdaptiveAIEngine());
-  const gestureRef = useRef(new GestureRecognizer());
-  const lastGestureRef = useRef<'idle' | 'pinching'>('idle');
+  const gestureRef = useRef(new GestureModeAdapter());
   const pointerPosRef = useRef<Point2D>({ x: LOGICAL_CANVAS_WIDTH / 2, y: LOGICAL_CANVAS_HEIGHT / 2 });
   const hoveredPieceRef = useRef<PieceId | null>(null);
   const snapFlashRef = useRef<Record<string, number>>({});
@@ -189,14 +187,23 @@ export function GameScreen({
       dragRef.current = null;
     }
     setActivePieceLabel(null);
-    lastGestureRef.current = 'idle';
   }, [releasePointerCaptureSafe]);
 
   useEffect(() => {
     if (paused) {
+      gestureRef.current.reset();
       cancelActiveDrag();
     }
   }, [paused, cancelActiveDrag]);
+
+  useEffect(() => {
+    gestureRef.current.refreshCalibration();
+    return onFullHandFlagChange(() => {
+      gestureRef.current.reset();
+      gestureRef.current.refreshCalibration();
+      cancelActiveDrag();
+    });
+  }, [cancelActiveDrag]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -319,7 +326,7 @@ export function GameScreen({
     setAccuracyPct(100);
     setPaused(false);
     setActivePieceLabel(null);
-    lastGestureRef.current = 'idle';
+    gestureRef.current.reset();
     dragRef.current = null;
     particlesRef.current = [];
     snapFlashRef.current = {};
@@ -382,7 +389,7 @@ export function GameScreen({
       dragRef.current = null;
     }
     setActivePieceLabel(null);
-    lastGestureRef.current = 'idle';
+    gestureRef.current.reset();
 
     if (controlMode !== 'camera') {
       handDetectedRef.current = false;
@@ -433,7 +440,7 @@ export function GameScreen({
         dragRef.current = null;
       }
       setActivePieceLabel(null);
-      lastGestureRef.current = 'idle';
+      gestureRef.current.reset();
       handDetectedRef.current = false;
       isPinchingRef.current = false;
       setHandDetected(false);
@@ -519,6 +526,41 @@ export function GameScreen({
       cleanupStreamMonitors();
     };
   }, [controlMode, onChangeControlMode]);
+
+  const hasGrabbablePieceAt = useCallback((cx: number, cy: number): boolean => {
+    if (!spritesRef.current) return false;
+    const params = aiEngineRef.current.getParams();
+    for (let i = piecesRef.current.length - 1; i >= 0; i -= 1) {
+      const piece = piecesRef.current[i];
+      const sprite = spritesRef.current[piece.id];
+      if (sprite && hitTestPiece(piece, sprite, cx, cy, params.pieceScale)) {
+        return true;
+      }
+    }
+    const halo = 14;
+    const offsets: Array<[number, number]> = [
+      [halo, 0],
+      [-halo, 0],
+      [0, halo],
+      [0, -halo],
+    ];
+    for (let i = piecesRef.current.length - 1; i >= 0; i -= 1) {
+      const piece = piecesRef.current[i];
+      const sprite = spritesRef.current[piece.id];
+      if (!sprite || piece.placed) continue;
+      if (isPointInsidePieceHole(piece, sprite, cx, cy, params.pieceScale)) {
+        continue;
+      }
+      if (
+        offsets.some(([ox, oy]) =>
+          hitTestPiece(piece, sprite, cx + ox, cy + oy, params.pieceScale)
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, []);
 
   const attemptGrabAt = useCallback(
     (
@@ -898,10 +940,14 @@ export function GameScreen({
         if (video && video.readyState >= 2) {
           const frame = handTrackingService.detectFrame(video);
           if (frame) {
-            const snap = gestureRef.current.process(
-              frame.landmarks,
-              frame.handedness
-            );
+            const adapted = gestureRef.current.processFrame(frame, {
+              canGrabAtCursor: (cursorNorm) =>
+                hasGrabbablePieceAt(
+                  cursorNorm.x * LOGICAL_CANVAS_WIDTH,
+                  cursorNorm.y * LOGICAL_CANVAS_HEIGHT
+                ),
+            });
+            const snap = adapted.snapshot;
             const nextPinching = snap.gesture === 'pinching';
             if (handDetectedRef.current !== snap.handDetected) {
               handDetectedRef.current = snap.handDetected;
@@ -913,28 +959,23 @@ export function GameScreen({
             }
             drawMiniLandmarks(snap);
 
+            const cx = snap.cursor.x * LOGICAL_CANVAS_WIDTH;
+            const cy = snap.cursor.y * LOGICAL_CANVAS_HEIGHT;
             if (snap.handDetected) {
-              const cx = snap.cursor.x * LOGICAL_CANVAS_WIDTH;
-              const cy = snap.cursor.y * LOGICAL_CANVAS_HEIGHT;
               pointerPosRef.current = { x: cx, y: cy };
+            }
 
-              if (
-                lastGestureRef.current === 'idle' &&
-                snap.gesture === 'pinching'
-              ) {
-                attemptGrabAt(cx, cy, snap.wristAngleDeg, 'camera');
-              } else if (snap.gesture === 'pinching' && dragRef.current) {
-                updateHeldPiece(cx, cy, snap.wristAngleDeg, 'camera');
-              } else if (
-                lastGestureRef.current === 'pinching' &&
-                snap.gesture === 'idle'
-              ) {
-                releaseHeldPiece();
-              }
-              lastGestureRef.current = snap.gesture;
-            } else if (lastGestureRef.current === 'pinching' && snap.gesture === 'idle') {
+            if (adapted.action === 'grab' && snap.handDetected) {
+              attemptGrabAt(cx, cy, snap.wristAngleDeg, 'camera');
+            } else if (adapted.action === 'hold' && dragRef.current && snap.handDetected) {
+              updateHeldPiece(cx, cy, snap.wristAngleDeg, 'camera');
+            } else if (adapted.action === 'freeze') {
+              // Brief hand occlusion or uncertain frame: cleanly freeze held piece in place
+            } else if (adapted.action === 'cancel') {
+              // Prolonged tracking loss: safely cancel drag without accidental drop/miss
+              cancelActiveDrag();
+            } else if (adapted.action === 'release') {
               releaseHeldPiece();
-              lastGestureRef.current = 'idle';
             }
           }
         }
@@ -1206,7 +1247,9 @@ export function GameScreen({
     };
   }, [
     attemptGrabAt,
+    cancelActiveDrag,
     controlMode,
+    hasGrabbablePieceAt,
     paused,
     releaseHeldPiece,
     updateHeldPiece,

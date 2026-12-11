@@ -3,6 +3,7 @@ import { Volume2 } from 'lucide-react';
 import { AmbientParticles } from './components/AmbientParticles';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { CalibrationScreen } from './components/CalibrationScreen';
+import { FullHandSandboxModal } from './components/FullHandSandboxModal';
 import { GameScreen } from './components/GameScreen';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { IntroScreen } from './components/IntroScreen';
@@ -47,6 +48,16 @@ export default function App() {
     useState<SessionRecord | null>(null);
   const [showHowTo, setShowHowTo] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showDevSandbox, setShowDevSandbox] = useState<boolean>(() => {
+    try {
+      return (
+        window.location.search.includes('devSandbox=1') ||
+        window.location.hash === '#fullhand-sandbox'
+      );
+    } catch {
+      return false;
+    }
+  });
   const [narrationSubtitle, setNarrationSubtitle] = useState<string | null>(null);
   const [gameKey, setGameKey] = useState(1);
 
@@ -66,6 +77,33 @@ export default function App() {
     return voiceService.onNarrationText((text) => {
       setNarrationSubtitle(text);
     });
+  }, []);
+
+  // Developer-only hidden trigger for Full-Hand Recognition Sandbox (?devSandbox=1, #fullhand-sandbox, or Ctrl+Shift+G)
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash === '#fullhand-sandbox') {
+        setShowDevSandbox(true);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        setShowDevSandbox((prev) => {
+          const next = !prev;
+          if (!next) {
+            cameraService.stopCamera();
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('hashchange', syncHash);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('hashchange', syncHash);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   // Stop webcam and audio/speech leaks when navigating across screens
@@ -274,6 +312,16 @@ export default function App() {
           onUpdateSettings={handleUpdateSettings}
           onClearHistory={handleClearHistory}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showDevSandbox && (
+        <FullHandSandboxModal
+          language={settings.language}
+          onClose={() => {
+            cameraService.stopCamera();
+            setShowDevSandbox(false);
+          }}
         />
       )}
     </div>

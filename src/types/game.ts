@@ -32,6 +32,8 @@ export interface HandLandmarkPoint {
   x: number;
   y: number;
   z: number;
+  visibility?: number;
+  presence?: number;
 }
 
 export interface TrackingSnapshot {
@@ -286,6 +288,7 @@ export interface TrainingExerciseMetrics {
   averageRepTimeMs: number | null;
   repsCompleted: number;
   repsTarget: number;
+  gestureModeUsed?: 'legacy_pinch' | 'full_hand';
 }
 
 export interface TrainingExerciseRun {

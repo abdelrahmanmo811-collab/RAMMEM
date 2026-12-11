@@ -4,6 +4,9 @@ import type { HandLandmarkPoint } from '../types/game';
 export interface HandDetectionFrame {
   landmarks: HandLandmarkPoint[];
   handedness: 'Left' | 'Right' | null;
+  worldLandmarks?: HandLandmarkPoint[];
+  handednessScore?: number | null;
+  timestampMs?: number;
 }
 
 class HandTrackingService {
@@ -72,9 +75,10 @@ class HandTrackingService {
     this.lastVideoTime = video.currentTime;
 
     try {
-      const result = this.landmarker.detectForVideo(video, performance.now());
+      const timestampMs = performance.now();
+      const result = this.landmarker.detectForVideo(video, timestampMs);
       if (!result.landmarks || result.landmarks.length === 0) {
-        return { landmarks: [], handedness: null };
+        return { landmarks: [], handedness: null, worldLandmarks: [], handednessScore: null, timestampMs };
       }
 
       const rawLandmarks = result.landmarks[0];
@@ -82,17 +86,34 @@ class HandTrackingService {
         x: pt.x,
         y: pt.y,
         z: pt.z ?? 0,
+        visibility: typeof pt.visibility === 'number' ? pt.visibility : undefined,
+        presence: typeof pt.presence === 'number' ? pt.presence : undefined,
       }));
 
+      const rawWorld = result.worldLandmarks?.[0];
+      const worldLandmarks: HandLandmarkPoint[] | undefined = rawWorld
+        ? rawWorld.map((pt) => ({
+            x: pt.x,
+            y: pt.y,
+            z: pt.z ?? 0,
+            visibility: typeof pt.visibility === 'number' ? pt.visibility : undefined,
+            presence: typeof pt.presence === 'number' ? pt.presence : undefined,
+          }))
+        : undefined;
+
       let handedness: 'Left' | 'Right' | null = null;
+      let handednessScore: number | null = null;
       if (result.handednesses && result.handednesses[0] && result.handednesses[0][0]) {
-        const cat = result.handednesses[0][0].categoryName;
-        if (cat === 'Left' || cat === 'Right') {
-          handedness = cat;
+        const entry = result.handednesses[0][0];
+        if (entry.categoryName === 'Left' || entry.categoryName === 'Right') {
+          handedness = entry.categoryName;
+        }
+        if (typeof entry.score === 'number' && Number.isFinite(entry.score)) {
+          handednessScore = entry.score;
         }
       }
 
-      return { landmarks, handedness };
+      return { landmarks, handedness, worldLandmarks, handednessScore, timestampMs };
     } catch {
       return null;
     }
